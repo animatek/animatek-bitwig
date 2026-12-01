@@ -1,0 +1,269 @@
+{
+  "panel": {
+    "width": 122,
+    "height": 53
+  },
+  "sections": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 63,
+      "h": 35,
+      "items": [
+        {
+          "type": "popup",
+          "param": "ENGINE",
+          "x": 18,
+          "y": 1,
+          "w": 27,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "HARMONICS",
+          "x": 1,
+          "y": 9,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "TIMBRE",
+          "x": 21,
+          "y": 7,
+          "size": 3,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "MORPH",
+          "x": 43,
+          "y": 9,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "popup",
+          "param": "RATIO",
+          "x": 9,
+          "y": 30,
+          "w": 8,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        },
+        {
+          "type": "field",
+          "param": "SEMI",
+          "x": 18,
+          "y": 30,
+          "w": 9,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        },
+        {
+          "type": "field",
+          "param": "DETUNE_HZ",
+          "x": 33,
+          "y": 30,
+          "w": 12,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        },
+        {
+          "type": "toggle",
+          "param": "STEREO_DETUNE",
+          "icon": "device/bipolar",
+          "x": 28,
+          "y": 30,
+          "w": 5,
+          "h": 4,
+          "style": 2,
+          "color": 1
+        }
+      ]
+    },
+    {
+      "x": 0,
+      "y": 36,
+      "w": 63,
+      "h": 17,
+      "items": [
+        {
+          "type": "label",
+          "text": "Pitch",
+          "x": 2,
+          "y": 1,
+          "w": 16,
+          "h": 3,
+          "color": 4
+        },
+        {
+          "type": "knob",
+          "param": "FM_ENV",
+          "x": 5,
+          "y": 5,
+          "size": 1,
+          "color": 4
+        },
+        {
+          "type": "label",
+          "text": "Timbre",
+          "x": 23,
+          "y": 1,
+          "w": 16,
+          "h": 3,
+          "color": 4
+        },
+        {
+          "type": "knob",
+          "param": "TIMBRE_ENV",
+          "x": 26,
+          "y": 5,
+          "size": 1,
+          "color": 4
+        },
+        {
+          "type": "label",
+          "text": "Morph",
+          "x": 44,
+          "y": 1,
+          "w": 16,
+          "h": 3,
+          "color": 4
+        },
+        {
+          "type": "knob",
+          "param": "MORPH_ENV",
+          "x": 47,
+          "y": 5,
+          "size": 1,
+          "color": 4
+        },
+        {
+          "type": "icon",
+          "icon": "device/adsr",
+          "x": 29,
+          "y": 13,
+          "w": 4,
+          "h": 3,
+          "color": 4
+        }
+      ]
+    },
+    {
+      "x": 64,
+      "y": 0,
+      "w": 38,
+      "h": 53,
+      "items": [
+        {
+          "type": "toggle",
+          "param": "LPG_ON",
+          "icon": "device/power_on",
+          "x": 1,
+          "y": 0,
+          "w": 4,
+          "h": 5,
+          "style": 2,
+          "color": 3
+        },
+        {
+          "type": "label",
+          "text": "Low-pass gate",
+          "x": 6,
+          "y": 1,
+          "w": 26,
+          "h": 3,
+          "color": 3
+        },
+        {
+          "type": "modsource",
+          "x": 33,
+          "y": 1,
+          "w": 4,
+          "h": 3,
+          "color": 3
+        },
+        {
+          "type": "knob",
+          "param": "DECAY",
+          "x": 9,
+          "y": 7,
+          "size": 2,
+          "color": 3
+        },
+        {
+          "type": "knob",
+          "param": "LPG_COLOUR",
+          "x": 9,
+          "y": 26,
+          "size": 2,
+          "color": 3
+        }
+      ]
+    },
+    {
+      "x": 103,
+      "y": 0,
+      "w": 19,
+      "h": 53,
+      "items": [
+        {
+          "type": "chain",
+          "chain": "NOTE_FX",
+          "x": 1,
+          "y": 1,
+          "w": 17,
+          "h": 6
+        },
+        {
+          "type": "chain",
+          "chain": "FX",
+          "x": 1,
+          "y": 8,
+          "w": 17,
+          "h": 6
+        },
+        {
+          "type": "knob",
+          "param": "AUX_MIX",
+          "x": 4,
+          "y": 20,
+          "size": 1,
+          "color": 1
+        },
+        {
+          "type": "label",
+          "text": "Aux",
+          "x": 3,
+          "y": 29,
+          "w": 12,
+          "h": 3,
+          "color": 6
+        },
+        {
+          "type": "knob",
+          "param": "VOLUME",
+          "x": 4,
+          "y": 38,
+          "size": 1,
+          "color": 0
+        },
+        {
+          "type": "label",
+          "text": "Out",
+          "x": 3,
+          "y": 47,
+          "w": 12,
+          "h": 3,
+          "color": 6
+        }
+      ]
+    }
+  ]
+}

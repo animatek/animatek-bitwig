@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "projectId": "animatek.atek-macro",
+  "name": "ATEK Macro-Synth",
+  "version": "0.3.0",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.7", "platform": "linux-x86_64"},
+  "identity": {
+    "uuid": "0ecc6cc3-17ec-43fb-8ead-8ddc49ef8378",
+    "creator": "Animatek",
+    "category": "Synth"
+  },
+  "presentation": {
+    "type": "instrument",
+    "description": "Macro oscillator by Animatek, after Plaits by Emilie Gillet (Mutable Instruments, MIT). Phase 1: virtual analog, waveshaping, FM and string engines, with the internal decay envelope and the low-pass gate. Mono.",
+    "tags": "macro oscillator virtual analog waveshaping fm string karplus lpg animatek"
+  },
+  "sources": {"nitro": ["atek_macro.nitro"]},
+  "output": {
+    "path": "build/linux-6.1.7/ATEK Macro-Synth.bwdevice",
+    "libraryPath": "ATEK Macro-Synth.bwdevice"
+  }
+}

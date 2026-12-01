@@ -1,0 +1,4076 @@
+// ATEK Macro-Synth (provisional name): a macro oscillator for Bitwig, written in Nitro.
+// The synthesis follows Plaits by Emilie Gillet (Mutable Instruments), MIT licence:
+// https://github.com/pichenettes/eurorack/tree/master/plaits
+// Licence and copyright notice: LICENSE-Plaits.txt, next to this file.
+// Phase 1: four engines - virtual analog (VA_VARIANT 2), waveshaping, two-operator FM and the
+// Karplus-Strong string - with the internal decay envelope, the low-pass gate and each
+// engine's output gain and limiter, as in plaits/dsp/voice.cc. Mono, last-note priority.
+// Plaits renders in blocks of 12 samples at 48 kHz: control values (envelopes, LPG, oscillator
+// targets) are updated every 12 samples and interpolated in between, as its
+// ParameterInterpolator does. Times are rescaled to Bitwig's sample rate.
+// The virtual analog engine runs sample by sample; the other three render each 12-sample block
+// into a buffer at its start, line by line as in Plaits (12 samples of latency, 0.25 ms).
+// The lookup tables are generated from Plaits' resources.cc by gen_tables.py.
+
+// stmlib's VariableShapeOscillator (with sync), one per instance.
+struct VarShape
+{
+    f64 master_phase = 0.0;
+    f64 slave_phase = 0.0;
+    f64 next_sample = 0.0;
+    f64 previous_pw = 0.5;
+    bool high = false;
+    // Interpolated parameters and their per-sample steps for the current block.
+    f64 master_frequency = 0.0;
+    f64 slave_frequency = 0.01;
+    f64 pw = 0.5;
+    f64 waveshape = 0.0;
+    f64 d_master = 0.0;
+    f64 d_slave = 0.0;
+    f64 d_pw = 0.0;
+    f64 d_shape = 0.0;
+}
+
+// VariableSawOscillator.
+struct VarSaw
+{
+    f64 phase = 0.0;
+    f64 next_sample = 0.0;
+    f64 previous_pw = 0.5;
+    bool high = false;
+    f64 frequency = 0.01;
+    f64 pw = 0.5;
+    f64 waveshape = 0.0;
+    f64 d_frequency = 0.0;
+    f64 d_pw = 0.0;
+    f64 d_shape = 0.0;
+}
+
+// plaits::Oscillator with OSCILLATOR_SHAPE_SLOPE (waveshaping engine).
+struct SlopeOsc
+{
+    f64 phase = 0.5;
+    f64 next_sample = 0.0;
+    bool high = true;
+    f64 frequency = 0.001;
+    f64 pw = 0.5;
+}
+
+// One StringVoice (excitation filter + String), without its delay lines, which live in
+// the component's flat arrays (Nitro structs hold scalars).
+struct StringState
+{
+    // excitation filter (Svf)
+    f64 exc_g = 0.0;
+    f64 exc_r = 1.0;
+    f64 exc_h = 1.0;
+    f64 exc_s1 = 0.0;
+    f64 exc_s2 = 0.0;
+    i32 remaining_noise = 0;
+    // String
+    i32 write_ptr = 0;
+    i32 stretch_ptr = 0;
+    f64 delay = 100.0;
+    f64 d_delay = 0.0;
+    f64 iir_g = 0.0;
+    f64 iir_r = 2.0;
+    f64 iir_h = 1.0;
+    f64 iir_s1 = 0.0;
+    f64 iir_s2 = 0.0;
+    f64 dc_x = 0.0;
+    f64 dc_y = 0.0;
+    f64 dispersion_noise = 0.0;
+    f64 curved_bridge = 0.0;
+    f64 out_0 = 0.0;
+    f64 out_1 = 0.0;
+    f64 src_phase = 0.0;
+}
+
+// FMEngine state (phases as fractions of a cycle: Plaits' uint32 phases / 2^32).
+struct FmState
+{
+    f64 carrier_phase = 0.0;
+    f64 modulator_phase = 0.0;
+    f64 sub_phase = 0.0;
+    f64 carrier_frequency = 0.0011458333333333333;   // a0 = 55 Hz / 48 kHz
+    f64 modulator_frequency = 0.0011458333333333333;
+    f64 amount = 0.0;
+    f64 feedback = 0.0;
+    f64 previous_sample = 0.0;
+    f64 carrier_fir = 0.0;
+    f64 sub_fir = 0.0;
+}
+
+component atek_macro
+{
+    // ---- notes (written by the event handler, read in process) ----
+    i32[16] held;
+    i32 held_count = 0;
+    i32 trigger_request = 0;
+    f64 key_now = 48.0;
+
+    event_inport NoteEvent note_in
+    {
+        if (note_in.type == note_in.NOTE_ON)
+        {
+            i32 key = note_in.key;
+            remove_key(key);
+            if (held_count < 16)
+            {
+                held[held_count] = key;
+                held_count = held_count + 1;
+            }
+            key_now = (key).f64;
+            trigger_request = 1;
+        }
+        else if (note_in.type == note_in.NOTE_OFF)
+        {
+            remove_key(note_in.key);
+            if (held_count > 0)
+                key_now = (held[held_count - 1]).f64;
+        }
+    }
+
+    value_inport i32 engine;               // 0 virtual analog, 1 waveshaping, 2 FM, 3 string
+    audio_inport f32 semi = 0.0;           // pitch offset, -24..+24 semitones
+    value_inport i32 ratio;                // 1:4 1:2 1:1 2:1 4:1 (index 2 = 1:1): octaves down/up
+    audio_inport f32 detune_hz = 0.0;      // signed frequency offset in Hz, after the ratio
+    value_inport bool stereo_detune;       // the right channel gets the opposite Hz offset (a second voice)
+    audio_inport f32 harmonics = 0.5;
+    audio_inport f32 timbre = 0.5;
+    audio_inport f32 morph = 0.5;
+    audio_inport f32 fm_env = 0.0;         // attenuverters of the internal envelope, -1..1
+    audio_inport f32 timbre_env = 0.0;
+    audio_inport f32 morph_env = 0.0;
+    audio_inport f32 decay = 0.5;
+    audio_inport f32 lpg_colour = 0.5;
+    value_inport bool lpg_on;              // off: free running, as Plaits with TRIG unpatched
+    audio_inport f32 aux_mix = 0.0;        // 0: OUT, 1: AUX
+    audio_inport f32 volume = 0.5;
+
+    audio_outport out;
+    audio_outport f32 mod_out;             // the low-pass gate's level, 0-1
+
+    // Two voices: 0 is the left channel (and both when the stereo detune is off), 1 the right.
+    VarShape[6] osc;                       // voice * 3 + (0 primary, 1 auxiliary, 2 sync)
+    VarSaw[2] saws;
+    f64[5] intervals;
+
+    // ---- lookup tables (gen_tables.py) ----
+    f64[130] fm_quantizer;
+    f64[516] fold;
+    f64[516] fold_2;
+    f64[257] svf_shift;
+    f64[4] downsampler_fir;
+    f64[1285] waveshapers;                 // five tables of 257, divided by 32768
+
+    // ---- block engines: the current 12-sample block ----
+    f64[24] block_out;                     // voice * 12 + sample
+    f64[24] block_aux;
+    i32 current_engine = -1;
+    f64 rng = 33.0;                        // stmlib::Random state (0x21), a uint32 kept in f64
+
+    // waveshaping
+    SlopeOsc[2] ws_slopes;
+    SlopeOsc[2] ws_triangles;
+    f64[2] ws_shape;
+    f64[2] ws_wavefolder_gain;
+    f64[2] ws_overtone_gain;
+
+    FmState[2] fms;
+
+    // string: three voices, used in turn
+    StringState[6] strings;                // voice * 3 + string
+    f64[6144] string_line;                 // 6 x 1024
+    f64[1536] stretch_line;                // 6 x 256
+    f64[6] string_f0;
+    f64[32] f0_history;                    // voice * 16
+    i32[2] f0_history_ptr;
+    i32[2] active_string;
+    f64[12] excitation;
+
+    // post-processing limiters (engines with a negative output gain)
+    f64[2] limiter_out;
+    f64[2] limiter_aux;
+    f64 aux_gain = 0.0;
+    f64 d_aux_gain = 0.0;
+    f64 engine_out_gain = 0.8;
+    f64 engine_aux_gain = 0.8;
+
+    // ---- voice state ----
+    i32 block_pos = 0;
+    f64 previous_note = 48.0;
+    f64 decay_env = 0.0;
+    f64 vactrol = 0.0;
+    bool ramp_up = false;
+    f64 lpg_gain = 1.0;
+    f64 lpg_frequency = 0.5;
+    f64 lpg_hf_bleed = 0.0;
+    bool lpg_bypass = true;
+    // Output gains (interpolated per block): square, saw, and the LPG gain of each output.
+    f64[2] square_gain;
+    f64[2] d_square_gain;
+    f64[2] saw_gain;
+    f64[2] d_saw_gain;
+    f64 out_gain = 0.0;
+    f64 d_out_gain = 0.0;
+    // Low-pass gate SVFs (OUT and AUX).
+    f64 svf_g = 0.0;
+    f64 svf_r = 2.5;
+    f64 svf_h = 0.0;
+    f64[2] out_s1;
+    f64[2] out_s2;
+    f64[2] aux_s1;
+    f64[2] aux_s2;
+    // One voice's post-processed sample, set by run_voice.
+    f64 voice_out = 0.0;
+    f64 voice_aux = 0.0;
+    bool stereo_active = false;
+
+    init
+    {
+        intervals[0] = 0.0;
+        intervals[1] = 7.01;
+        intervals[2] = 12.01;
+        intervals[3] = 19.01;
+        intervals[4] = 24.01;
+        // Arrays of structs are filled from clean instances, as ATEK303 does, so that every
+        // element starts from the struct's defaults (pw 0.5, frequencies, Plaits' initial state).
+        VarShape clean;
+        for (i32 i = 0; i < 6; ++i)
+            osc[i] = clean;
+        VarSaw clean_saw;
+        SlopeOsc clean_slope;
+        FmState clean_fm;
+        StringState clean_string;
+        for (i32 v = 0; v < 2; ++v)
+        {
+            saws[v] = clean_saw;
+            ws_slopes[v] = clean_slope;
+            ws_triangles[v] = clean_slope;
+            fms[v] = clean_fm;
+        }
+        for (i32 i = 0; i < 6; ++i)
+            strings[i] = clean_string;
+        for (i32 v = 0; v < 2; ++v)
+        {
+            // Plaits starts the auxiliary oscillator a quarter cycle ahead.
+            osc[v * 3 + 1].master_phase = 0.25;
+            limiter_out[v] = 0.5;
+            limiter_aux[v] = 0.5;
+            active_string[v] = 2;
+        }
+        for (i32 i = 0; i < 6; ++i)
+            string_f0[i] = 0.01;
+        init_tables();
+    }
+
+    void init_tables()
+    {
+        // BEGIN GENERATED TABLES (gen_tables.py, from Plaits' resources.cc; do not edit)
+        fm_quantizer[0] = -12.0;
+        fm_quantizer[1] = -12.0;
+        fm_quantizer[2] = -12.0;
+        fm_quantizer[3] = -11.84;
+        fm_quantizer[4] = -11.84;
+        fm_quantizer[5] = -11.84;
+        fm_quantizer[6] = -11.11;
+        fm_quantizer[7] = -10.38;
+        fm_quantizer[8] = -9.65;
+        fm_quantizer[9] = -8.92;
+        fm_quantizer[10] = -8.19;
+        fm_quantizer[11] = -7.46;
+        fm_quantizer[12] = -6.73;
+        fm_quantizer[13] = -6.0;
+        fm_quantizer[14] = -6.0;
+        fm_quantizer[15] = -6.0;
+        fm_quantizer[16] = -5.545511612;
+        fm_quantizer[17] = -5.091023223;
+        fm_quantizer[18] = -4.636534835;
+        fm_quantizer[19] = -4.182046446;
+        fm_quantizer[20] = -4.182046446;
+        fm_quantizer[21] = -4.182046446;
+        fm_quantizer[22] = -3.659290641;
+        fm_quantizer[23] = -3.136534835;
+        fm_quantizer[24] = -2.613779029;
+        fm_quantizer[25] = -2.091023223;
+        fm_quantizer[26] = -1.568267417;
+        fm_quantizer[27] = -1.045511612;
+        fm_quantizer[28] = -0.5227558058;
+        fm_quantizer[29] = 0.0;
+        fm_quantizer[30] = 0.0;
+        fm_quantizer[31] = 0.0;
+        fm_quantizer[32] = 0.16;
+        fm_quantizer[33] = 0.16;
+        fm_quantizer[34] = 0.16;
+        fm_quantizer[35] = 0.89;
+        fm_quantizer[36] = 1.62;
+        fm_quantizer[37] = 2.35;
+        fm_quantizer[38] = 3.08;
+        fm_quantizer[39] = 3.81;
+        fm_quantizer[40] = 4.54;
+        fm_quantizer[41] = 5.27;
+        fm_quantizer[42] = 6.0;
+        fm_quantizer[43] = 6.0;
+        fm_quantizer[44] = 6.0;
+        fm_quantizer[45] = 6.454488388;
+        fm_quantizer[46] = 6.908976777;
+        fm_quantizer[47] = 7.363465165;
+        fm_quantizer[48] = 7.817953554;
+        fm_quantizer[49] = 7.817953554;
+        fm_quantizer[50] = 7.817953554;
+        fm_quantizer[51] = 8.285529931;
+        fm_quantizer[52] = 8.753106309;
+        fm_quantizer[53] = 9.220682687;
+        fm_quantizer[54] = 9.688259065;
+        fm_quantizer[55] = 9.688259065;
+        fm_quantizer[56] = 9.688259065;
+        fm_quantizer[57] = 10.2661943;
+        fm_quantizer[58] = 10.84412953;
+        fm_quantizer[59] = 11.42206477;
+        fm_quantizer[60] = 12.0;
+        fm_quantizer[61] = 12.0;
+        fm_quantizer[62] = 12.0;
+        fm_quantizer[63] = 12.16;
+        fm_quantizer[64] = 12.16;
+        fm_quantizer[65] = 12.16;
+        fm_quantizer[66] = 12.629775;
+        fm_quantizer[67] = 13.09955001;
+        fm_quantizer[68] = 13.56932501;
+        fm_quantizer[69] = 14.03910002;
+        fm_quantizer[70] = 14.03910002;
+        fm_quantizer[71] = 14.03910002;
+        fm_quantizer[72] = 14.90761987;
+        fm_quantizer[73] = 15.77613972;
+        fm_quantizer[74] = 16.64465957;
+        fm_quantizer[75] = 17.51317942;
+        fm_quantizer[76] = 17.51317942;
+        fm_quantizer[77] = 17.51317942;
+        fm_quantizer[78] = 18.0;
+        fm_quantizer[79] = 18.0;
+        fm_quantizer[80] = 18.0;
+        fm_quantizer[81] = 18.509775;
+        fm_quantizer[82] = 19.01955001;
+        fm_quantizer[83] = 19.01955001;
+        fm_quantizer[84] = 19.01955001;
+        fm_quantizer[85] = 19.81795355;
+        fm_quantizer[86] = 19.81795355;
+        fm_quantizer[87] = 19.81795355;
+        fm_quantizer[88] = 20.66386428;
+        fm_quantizer[89] = 21.509775;
+        fm_quantizer[90] = 21.509775;
+        fm_quantizer[91] = 21.509775;
+        fm_quantizer[92] = 22.13233125;
+        fm_quantizer[93] = 22.7548875;
+        fm_quantizer[94] = 23.37744375;
+        fm_quantizer[95] = 24.0;
+        fm_quantizer[96] = 24.0;
+        fm_quantizer[97] = 24.0;
+        fm_quantizer[98] = 24.509775;
+        fm_quantizer[99] = 25.01955001;
+        fm_quantizer[100] = 25.01955001;
+        fm_quantizer[101] = 25.01955001;
+        fm_quantizer[102] = 25.4740384;
+        fm_quantizer[103] = 25.92852679;
+        fm_quantizer[104] = 26.38301517;
+        fm_quantizer[105] = 26.83750356;
+        fm_quantizer[106] = 26.83750356;
+        fm_quantizer[107] = 26.83750356;
+        fm_quantizer[108] = 27.35032035;
+        fm_quantizer[109] = 27.86313714;
+        fm_quantizer[110] = 27.86313714;
+        fm_quantizer[111] = 27.86313714;
+        fm_quantizer[112] = 28.39735285;
+        fm_quantizer[113] = 28.93156857;
+        fm_quantizer[114] = 29.46578428;
+        fm_quantizer[115] = 30.0;
+        fm_quantizer[116] = 30.0;
+        fm_quantizer[117] = 30.0;
+        fm_quantizer[118] = 30.75;
+        fm_quantizer[119] = 31.5;
+        fm_quantizer[120] = 32.25;
+        fm_quantizer[121] = 33.0;
+        fm_quantizer[122] = 33.75;
+        fm_quantizer[123] = 34.5;
+        fm_quantizer[124] = 35.25;
+        fm_quantizer[125] = 36.0;
+        fm_quantizer[126] = 36.0;
+        fm_quantizer[127] = 36.0;
+        fm_quantizer[128] = 36.0;
+        fm_quantizer[129] = 36.0;
+        fold[0] = -0.9980545825;
+        fold[1] = -0.9970653772;
+        fold[2] = -0.9960649692;
+        fold[3] = -0.9950532582;
+        fold[4] = -0.9940301939;
+        fold[5] = -0.9929957802;
+        fold[6] = -0.9919500809;
+        fold[7] = -0.9908932239;
+        fold[8] = -0.9898254054;
+        fold[9] = -0.988746893;
+        fold[10] = -0.9876580288;
+        fold[11] = -0.986559231;
+        fold[12] = -0.9854509946;
+        fold[13] = -0.9843338912;
+        fold[14] = -0.9832085672;
+        fold[15] = -0.9820757409;
+        fold[16] = -0.9809361977;
+        fold[17] = -0.979790784;
+        fold[18] = -0.9786403995;
+        fold[19] = -0.9774859869;
+        fold[20] = -0.9763285207;
+        fold[21] = -0.9751689938;
+        fold[22] = -0.9740084017;
+        fold[23] = -0.9728477255;
+        fold[24] = -0.9716879129;
+        fold[25] = -0.970529857;
+        fold[26] = -0.9693743743;
+        fold[27] = -0.9682221804;
+        fold[28] = -0.9670738649;
+        fold[29] = -0.9659298654;
+        fold[30] = -0.9647904408;
+        fold[31] = -0.9636556431;
+        fold[32] = -0.9625252914;
+        fold[33] = -0.9613989436;
+        fold[34] = -0.9602758714;
+        fold[35] = -0.9591550347;
+        fold[36] = -0.958035059;
+        fold[37] = -0.9569142144;
+        fold[38] = -0.9557903981;
+        fold[39] = -0.9546611197;
+        fold[40] = -0.9535234911;
+        fold[41] = -0.9523742208;
+        fold[42] = -0.951209613;
+        fold[43] = -0.9500255727;
+        fold[44] = -0.9488176173;
+        fold[45] = -0.9475808937;
+        fold[46] = -0.9463102039;
+        fold[47] = -0.9450000364;
+        fold[48] = -0.9436446065;
+        fold[49] = -0.9422379038;
+        fold[50] = -0.9407737471;
+        fold[51] = -0.9392458479;
+        fold[52] = -0.9376478811;
+        fold[53] = -0.9359735625;
+        fold[54] = -0.9342167345;
+        fold[55] = -0.9323714562;
+        fold[56] = -0.9304321011;
+        fold[57] = -0.9283934575;
+        fold[58] = -0.9262508342;
+        fold[59] = -0.9240001674;
+        fold[60] = -0.9216381294;
+        fold[61] = -0.9191622368;
+        fold[62] = -0.9165709565;
+        fold[63] = -0.9138638086;
+        fold[64] = -0.911041463;
+        fold[65] = -0.9081058297;
+        fold[66] = -0.9050601387;
+        fold[67] = -0.9019090092;
+        fold[68] = -0.8986585056;
+        fold[69] = -0.895316178;
+        fold[70] = -0.8918910851;
+        fold[71] = -0.888393799;
+        fold[72] = -0.8848363883;
+        fold[73] = -0.8812323792;
+        fold[74] = -0.8775966932;
+        fold[75] = -0.8739455595;
+        fold[76] = -0.8702964016;
+        fold[77] = -0.866667698;
+        fold[78] = -0.8630788161;
+        fold[79] = -0.8595498195;
+        fold[80] = -0.8561012493;
+        fold[81] = -0.8527538811;
+        fold[82] = -0.8495284571;
+        fold[83] = -0.8464453973;
+        fold[84] = -0.843524491;
+        fold[85] = -0.8407845708;
+        fold[86] = -0.8382431741;
+        fold[87] = -0.8359161932;
+        fold[88] = -0.8338175206;
+        fold[89] = -0.8319586927;
+        fold[90] = -0.830348536;
+        fold[91] = -0.8289928229;
+        fold[92] = -0.8278939413;
+        fold[93] = -0.8270505833;
+        fold[94] = -0.8264574602;
+        fold[95] = -0.8261050485;
+        fold[96] = -0.8259793727;
+        fold[97] = -0.8260618323;
+        fold[98] = -0.8263290765;
+        fold[99] = -0.8267529332;
+        fold[100] = -0.8273003972;
+        fold[101] = -0.8279336816;
+        fold[102] = -0.8286103366;
+        fold[103] = -0.8292834393;
+        fold[104] = -0.8299018559;
+        fold[105] = -0.8304105799;
+        fold[106] = -0.8307511441;
+        fold[107] = -0.8308621097;
+        fold[108] = -0.8306796276;
+        fold[109] = -0.8301380721;
+        fold[110] = -0.8291707415;
+        fold[111] = -0.8277106225;
+        fold[112] = -0.8256912103;
+        fold[113] = -0.8230473793;
+        fold[114] = -0.8197162939;
+        fold[115] = -0.8156383519;
+        fold[116] = -0.8107581485;
+        fold[117] = -0.8050254496;
+        fold[118] = -0.7983961624;
+        fold[119] = -0.7908332902;
+        fold[120] = -0.7823078566;
+        fold[121] = -0.7727997861;
+        fold[122] = -0.7622987256;
+        fold[123] = -0.7508047928;
+        fold[124] = -0.7383292372;
+        fold[125] = -0.7248949979;
+        fold[126] = -0.7105371474;
+        fold[127] = -0.6953032052;
+        fold[128] = -0.6792533125;
+        fold[129] = -0.6624602549;
+        fold[130] = -0.645009325;
+        fold[131] = -0.6269980173;
+        fold[132] = -0.6085355495;
+        fold[133] = -0.5897422068;
+        fold[134] = -0.5707485064;
+        fold[135] = -0.5516941858;
+        fold[136] = -0.5327270153;
+        fold[137] = -0.5140014423;
+        fold[138] = -0.4956770752;
+        fold[139] = -0.4779170191;
+        fold[140] = -0.4608860753;
+        fold[141] = -0.4447488219;
+        fold[142] = -0.4296675951;
+        fold[143] = -0.4158003906;
+        fold[144] = -0.403298709;
+        fold[145] = -0.3923053718;
+        fold[146] = -0.3829523325;
+        fold[147] = -0.3753585132;
+        fold[148] = -0.3696276948;
+        fold[149] = -0.365846492;
+        fold[150] = -0.3640824427;
+        fold[151] = -0.364382243;
+        fold[152] = -0.3667701571;
+        fold[153] = -0.3712466318;
+        fold[154] = -0.3777871433;
+        fold[155] = -0.3863413015;
+        fold[156] = -0.3968322361;
+        fold[157] = -0.4091562858;
+        fold[158] = -0.423183008;
+        fold[159] = -0.4387555229;
+        fold[160] = -0.4556912047;
+        fold[161] = -0.4737827239;
+        fold[162] = -0.4927994449;
+        fold[163] = -0.512489175;
+        fold[164] = -0.5325802587;
+        fold[165] = -0.5527840042;
+        fold[166] = -0.5727974254;
+        fold[167] = -0.5923062779;
+        fold[168] = -0.6109883621;
+        fold[169] = -0.6285170609;
+        fold[170] = -0.6445650789;
+        fold[171] = -0.6588083399;
+        fold[172] = -0.6709300033;
+        fold[173] = -0.6806245487;
+        fold[174] = -0.6876018827;
+        fold[175] = -0.6915914142;
+        fold[176] = -0.6923460464;
+        fold[177] = -0.6896460314;
+        fold[178] = -0.6833026329;
+        fold[179] = -0.6731615438;
+        fold[180] = -0.6591060076;
+        fold[181] = -0.6410595911;
+        fold[182] = -0.618988564;
+        fold[183] = -0.5929038395;
+        fold[184] = -0.5628624373;
+        fold[185] = -0.5289684349;
+        fold[186] = -0.4913733765;
+        fold[187] = -0.4502761195;
+        fold[188] = -0.405922099;
+        fold[189] = -0.3586020036;
+        fold[190] = -0.30864986;
+        fold[191] = -0.2564405314;
+        fold[192] = -0.2023866445;
+        fold[193] = -0.1469349657;
+        fold[194] = -0.09056225673;
+        fold[195] = -0.03377064458;
+        fold[196] = 0.02291744737;
+        fold[197] = 0.07896475831;
+        fold[198] = 0.1338249802;
+        fold[199] = 0.1869488164;
+        fold[200] = 0.2377902398;
+        fold[201] = 0.2858128778;
+        fold[202] = 0.3304964479;
+        fold[203] = 0.3713431643;
+        fold[204] = 0.4078840357;
+        fold[205] = 0.4396849726;
+        fold[206] = 0.4663526243;
+        fold[207] = 0.4875398649;
+        fold[208] = 0.5029508548;
+        fold[209] = 0.5123456023;
+        fold[210] = 0.5155439593;
+        fold[211] = 0.5124289894;
+        fold[212] = 0.5029496521;
+        fold[213] = 0.4871227568;
+        fold[214] = 0.4650341465;
+        fold[215] = 0.4368390827;
+        fold[216] = 0.40276181;
+        fold[217] = 0.3630942908;
+        fold[218] = 0.3181941105;
+        fold[219] = 0.2684815644;
+        fold[220] = 0.214435947;
+        fold[221] = 0.1565910778;
+        fold[222] = 0.09553010345;
+        fold[223] = 0.0318796322;
+        fold[224] = -0.03369674102;
+        fold[225] = -0.1005054456;
+        fold[226] = -0.1678304053;
+        fold[227] = -0.234940881;
+        fold[228] = -0.3010995956;
+        fold[229] = -0.3655710438;
+        fold[230] = -0.4276298873;
+        fold[231] = -0.4865693337;
+        fold[232] = -0.5417093944;
+        fold[233] = -0.5924049204;
+        fold[234] = -0.6380533123;
+        fold[235] = -0.6781018093;
+        fold[236] = -0.7120542597;
+        fold[237] = -0.7394772881;
+        fold[238] = -0.7600057749;
+        fold[239] = -0.773347577;
+        fold[240] = -0.7792874237;
+        fold[241] = -0.7776899338;
+        fold[242] = -0.7685017108;
+        fold[243] = -0.7517524823;
+        fold[244] = -0.7275552655;
+        fold[245] = -0.6961055475;
+        fold[246] = -0.6576794884;
+        fold[247] = -0.6126311602;
+        fold[248] = -0.5613888527;
+        fold[249] = -0.5044504876;
+        fold[250] = -0.4423781911;
+        fold[251] = -0.3757920909;
+        fold[252] = -0.3053634092;
+        fold[253] = -0.2318069348;
+        fold[254] = -0.1558729654;
+        fold[255] = -0.07833881626;
+        fold[256] = 0.0;
+        fold[257] = 0.07833881626;
+        fold[258] = 0.1558729654;
+        fold[259] = 0.2318069348;
+        fold[260] = 0.3053634092;
+        fold[261] = 0.3757920909;
+        fold[262] = 0.4423781911;
+        fold[263] = 0.5044504876;
+        fold[264] = 0.5613888527;
+        fold[265] = 0.6126311602;
+        fold[266] = 0.6576794884;
+        fold[267] = 0.6961055475;
+        fold[268] = 0.7275552655;
+        fold[269] = 0.7517524823;
+        fold[270] = 0.7685017108;
+        fold[271] = 0.7776899338;
+        fold[272] = 0.7792874237;
+        fold[273] = 0.773347577;
+        fold[274] = 0.7600057749;
+        fold[275] = 0.7394772881;
+        fold[276] = 0.7120542597;
+        fold[277] = 0.6781018093;
+        fold[278] = 0.6380533123;
+        fold[279] = 0.5924049204;
+        fold[280] = 0.5417093944;
+        fold[281] = 0.4865693337;
+        fold[282] = 0.4276298873;
+        fold[283] = 0.3655710438;
+        fold[284] = 0.3010995956;
+        fold[285] = 0.234940881;
+        fold[286] = 0.1678304053;
+        fold[287] = 0.1005054456;
+        fold[288] = 0.03369674102;
+        fold[289] = -0.0318796322;
+        fold[290] = -0.09553010345;
+        fold[291] = -0.1565910778;
+        fold[292] = -0.214435947;
+        fold[293] = -0.2684815644;
+        fold[294] = -0.3181941105;
+        fold[295] = -0.3630942908;
+        fold[296] = -0.40276181;
+        fold[297] = -0.4368390827;
+        fold[298] = -0.4650341465;
+        fold[299] = -0.4871227568;
+        fold[300] = -0.5029496521;
+        fold[301] = -0.5124289894;
+        fold[302] = -0.5155439593;
+        fold[303] = -0.5123456023;
+        fold[304] = -0.5029508548;
+        fold[305] = -0.4875398649;
+        fold[306] = -0.4663526243;
+        fold[307] = -0.4396849726;
+        fold[308] = -0.4078840357;
+        fold[309] = -0.3713431643;
+        fold[310] = -0.3304964479;
+        fold[311] = -0.2858128778;
+        fold[312] = -0.2377902398;
+        fold[313] = -0.1869488164;
+        fold[314] = -0.1338249802;
+        fold[315] = -0.07896475831;
+        fold[316] = -0.02291744737;
+        fold[317] = 0.03377064458;
+        fold[318] = 0.09056225673;
+        fold[319] = 0.1469349657;
+        fold[320] = 0.2023866445;
+        fold[321] = 0.2564405314;
+        fold[322] = 0.30864986;
+        fold[323] = 0.3586020036;
+        fold[324] = 0.405922099;
+        fold[325] = 0.4502761195;
+        fold[326] = 0.4913733765;
+        fold[327] = 0.5289684349;
+        fold[328] = 0.5628624373;
+        fold[329] = 0.5929038395;
+        fold[330] = 0.618988564;
+        fold[331] = 0.6410595911;
+        fold[332] = 0.6591060076;
+        fold[333] = 0.6731615438;
+        fold[334] = 0.6833026329;
+        fold[335] = 0.6896460314;
+        fold[336] = 0.6923460464;
+        fold[337] = 0.6915914142;
+        fold[338] = 0.6876018827;
+        fold[339] = 0.6806245487;
+        fold[340] = 0.6709300033;
+        fold[341] = 0.6588083399;
+        fold[342] = 0.6445650789;
+        fold[343] = 0.6285170609;
+        fold[344] = 0.6109883621;
+        fold[345] = 0.5923062779;
+        fold[346] = 0.5727974254;
+        fold[347] = 0.5527840042;
+        fold[348] = 0.5325802587;
+        fold[349] = 0.512489175;
+        fold[350] = 0.4927994449;
+        fold[351] = 0.4737827239;
+        fold[352] = 0.4556912047;
+        fold[353] = 0.4387555229;
+        fold[354] = 0.423183008;
+        fold[355] = 0.4091562858;
+        fold[356] = 0.3968322361;
+        fold[357] = 0.3863413015;
+        fold[358] = 0.3777871433;
+        fold[359] = 0.3712466318;
+        fold[360] = 0.3667701571;
+        fold[361] = 0.364382243;
+        fold[362] = 0.3640824427;
+        fold[363] = 0.365846492;
+        fold[364] = 0.3696276948;
+        fold[365] = 0.3753585132;
+        fold[366] = 0.3829523325;
+        fold[367] = 0.3923053718;
+        fold[368] = 0.403298709;
+        fold[369] = 0.4158003906;
+        fold[370] = 0.4296675951;
+        fold[371] = 0.4447488219;
+        fold[372] = 0.4608860753;
+        fold[373] = 0.4779170191;
+        fold[374] = 0.4956770752;
+        fold[375] = 0.5140014423;
+        fold[376] = 0.5327270153;
+        fold[377] = 0.5516941858;
+        fold[378] = 0.5707485064;
+        fold[379] = 0.5897422068;
+        fold[380] = 0.6085355495;
+        fold[381] = 0.6269980173;
+        fold[382] = 0.645009325;
+        fold[383] = 0.6624602549;
+        fold[384] = 0.6792533125;
+        fold[385] = 0.6953032052;
+        fold[386] = 0.7105371474;
+        fold[387] = 0.7248949979;
+        fold[388] = 0.7383292372;
+        fold[389] = 0.7508047928;
+        fold[390] = 0.7622987256;
+        fold[391] = 0.7727997861;
+        fold[392] = 0.7823078566;
+        fold[393] = 0.7908332902;
+        fold[394] = 0.7983961624;
+        fold[395] = 0.8050254496;
+        fold[396] = 0.8107581485;
+        fold[397] = 0.8156383519;
+        fold[398] = 0.8197162939;
+        fold[399] = 0.8230473793;
+        fold[400] = 0.8256912103;
+        fold[401] = 0.8277106225;
+        fold[402] = 0.8291707415;
+        fold[403] = 0.8301380721;
+        fold[404] = 0.8306796276;
+        fold[405] = 0.8308621097;
+        fold[406] = 0.8307511441;
+        fold[407] = 0.8304105799;
+        fold[408] = 0.8299018559;
+        fold[409] = 0.8292834393;
+        fold[410] = 0.8286103366;
+        fold[411] = 0.8279336816;
+        fold[412] = 0.8273003972;
+        fold[413] = 0.8267529332;
+        fold[414] = 0.8263290765;
+        fold[415] = 0.8260618323;
+        fold[416] = 0.8259793727;
+        fold[417] = 0.8261050485;
+        fold[418] = 0.8264574602;
+        fold[419] = 0.8270505833;
+        fold[420] = 0.8278939413;
+        fold[421] = 0.8289928229;
+        fold[422] = 0.830348536;
+        fold[423] = 0.8319586927;
+        fold[424] = 0.8338175206;
+        fold[425] = 0.8359161932;
+        fold[426] = 0.8382431741;
+        fold[427] = 0.8407845708;
+        fold[428] = 0.843524491;
+        fold[429] = 0.8464453973;
+        fold[430] = 0.8495284571;
+        fold[431] = 0.8527538811;
+        fold[432] = 0.8561012493;
+        fold[433] = 0.8595498195;
+        fold[434] = 0.8630788161;
+        fold[435] = 0.866667698;
+        fold[436] = 0.8702964016;
+        fold[437] = 0.8739455595;
+        fold[438] = 0.8775966932;
+        fold[439] = 0.8812323792;
+        fold[440] = 0.8848363883;
+        fold[441] = 0.888393799;
+        fold[442] = 0.8918910851;
+        fold[443] = 0.895316178;
+        fold[444] = 0.8986585056;
+        fold[445] = 0.9019090092;
+        fold[446] = 0.9050601387;
+        fold[447] = 0.9081058297;
+        fold[448] = 0.911041463;
+        fold[449] = 0.9138638086;
+        fold[450] = 0.9165709565;
+        fold[451] = 0.9191622368;
+        fold[452] = 0.9216381294;
+        fold[453] = 0.9240001674;
+        fold[454] = 0.9262508342;
+        fold[455] = 0.9283934575;
+        fold[456] = 0.9304321011;
+        fold[457] = 0.9323714562;
+        fold[458] = 0.9342167345;
+        fold[459] = 0.9359735625;
+        fold[460] = 0.9376478811;
+        fold[461] = 0.9392458479;
+        fold[462] = 0.9407737471;
+        fold[463] = 0.9422379038;
+        fold[464] = 0.9436446065;
+        fold[465] = 0.9450000364;
+        fold[466] = 0.9463102039;
+        fold[467] = 0.9475808937;
+        fold[468] = 0.9488176173;
+        fold[469] = 0.9500255727;
+        fold[470] = 0.951209613;
+        fold[471] = 0.9523742208;
+        fold[472] = 0.9535234911;
+        fold[473] = 0.9546611197;
+        fold[474] = 0.9557903981;
+        fold[475] = 0.9569142144;
+        fold[476] = 0.958035059;
+        fold[477] = 0.9591550347;
+        fold[478] = 0.9602758714;
+        fold[479] = 0.9613989436;
+        fold[480] = 0.9625252914;
+        fold[481] = 0.9636556431;
+        fold[482] = 0.9647904408;
+        fold[483] = 0.9659298654;
+        fold[484] = 0.9670738649;
+        fold[485] = 0.9682221804;
+        fold[486] = 0.9693743743;
+        fold[487] = 0.970529857;
+        fold[488] = 0.9716879129;
+        fold[489] = 0.9728477255;
+        fold[490] = 0.9740084017;
+        fold[491] = 0.9751689938;
+        fold[492] = 0.9763285207;
+        fold[493] = 0.9774859869;
+        fold[494] = 0.9786403995;
+        fold[495] = 0.979790784;
+        fold[496] = 0.9809361977;
+        fold[497] = 0.9820757409;
+        fold[498] = 0.9832085672;
+        fold[499] = 0.9843338912;
+        fold[500] = 0.9854509946;
+        fold[501] = 0.986559231;
+        fold[502] = 0.9876580288;
+        fold[503] = 0.988746893;
+        fold[504] = 0.9898254054;
+        fold[505] = 0.9908932239;
+        fold[506] = 0.9919500809;
+        fold[507] = 0.9929957802;
+        fold[508] = 0.9940301939;
+        fold[509] = 0.9950532582;
+        fold[510] = 0.9960649692;
+        fold[511] = 0.9970653772;
+        fold[512] = 0.9980545825;
+        fold[513] = 0.9990327291;
+        fold[514] = 1.0;
+        fold[515] = 1.0;
+        fold_2[0] = 1.0;
+        fold_2[1] = 0.9992967758;
+        fold_2[2] = 0.9985815484;
+        fold_2[3] = 0.9978540078;
+        fold_2[4] = 0.9971138332;
+        fold_2[5] = 0.9963606927;
+        fold_2[6] = 0.9955942426;
+        fold_2[7] = 0.9948141269;
+        fold_2[8] = 0.9940199768;
+        fold_2[9] = 0.9932114103;
+        fold_2[10] = 0.992388031;
+        fold_2[11] = 0.9915494283;
+        fold_2[12] = 0.990695176;
+        fold_2[13] = 0.9898248319;
+        fold_2[14] = 0.9889379369;
+        fold_2[15] = 0.9880340145;
+        fold_2[16] = 0.9871125695;
+        fold_2[17] = 0.9861730874;
+        fold_2[18] = 0.9852150334;
+        fold_2[19] = 0.9842378513;
+        fold_2[20] = 0.9832409624;
+        fold_2[21] = 0.9822237646;
+        fold_2[22] = 0.9811856308;
+        fold_2[23] = 0.9801259079;
+        fold_2[24] = 0.9790439155;
+        fold_2[25] = 0.9779389442;
+        fold_2[26] = 0.9768102539;
+        fold_2[27] = 0.9756570727;
+        fold_2[28] = 0.9744785949;
+        fold_2[29] = 0.9732739786;
+        fold_2[30] = 0.9720423447;
+        fold_2[31] = 0.9707827737;
+        fold_2[32] = 0.9694943044;
+        fold_2[33] = 0.9681759305;
+        fold_2[34] = 0.9668265989;
+        fold_2[35] = 0.965445206;
+        fold_2[36] = 0.9640305956;
+        fold_2[37] = 0.9625815548;
+        fold_2[38] = 0.9610968112;
+        fold_2[39] = 0.9595750288;
+        fold_2[40] = 0.958014804;
+        fold_2[41] = 0.9564146617;
+        fold_2[42] = 0.9547730501;
+        fold_2[43] = 0.9530883359;
+        fold_2[44] = 0.9513587989;
+        fold_2[45] = 0.9495826263;
+        fold_2[46] = 0.947757906;
+        fold_2[47] = 0.9458826201;
+        fold_2[48] = 0.9439546371;
+        fold_2[49] = 0.9419717041;
+        fold_2[50] = 0.939931438;
+        fold_2[51] = 0.9378313157;
+        fold_2[52] = 0.935668664;
+        fold_2[53] = 0.9334406481;
+        fold_2[54] = 0.9311442591;
+        fold_2[55] = 0.9287763006;
+        fold_2[56] = 0.9263333739;
+        fold_2[57] = 0.9238118615;
+        fold_2[58] = 0.9212079094;
+        fold_2[59] = 0.9185174075;
+        fold_2[60] = 0.9157359677;
+        fold_2[61] = 0.9128589003;
+        fold_2[62] = 0.9098811874;
+        fold_2[63] = 0.9067974538;
+        fold_2[64] = 0.9036019347;
+        fold_2[65] = 0.9002884395;
+        fold_2[66] = 0.8968503119;
+        fold_2[67] = 0.8932803854;
+        fold_2[68] = 0.8895709331;
+        fold_2[69] = 0.8857136124;
+        fold_2[70] = 0.8816994016;
+        fold_2[71] = 0.8775185304;
+        fold_2[72] = 0.8731603996;
+        fold_2[73] = 0.8686134921;
+        fold_2[74] = 0.8638652705;
+        fold_2[75] = 0.8589020627;
+        fold_2[76] = 0.8537089293;
+        fold_2[77] = 0.8482695142;
+        fold_2[78] = 0.8425658723;
+        fold_2[79] = 0.8365782715;
+        fold_2[80] = 0.8302849649;
+        fold_2[81] = 0.8236619269;
+        fold_2[82] = 0.8166825462;
+        fold_2[83] = 0.8093172692;
+        fold_2[84] = 0.8015331811;
+        fold_2[85] = 0.7932935143;
+        fold_2[86] = 0.7845570677;
+        fold_2[87] = 0.7752775176;
+        fold_2[88] = 0.7654025961;
+        fold_2[89] = 0.7548731062;
+        fold_2[90] = 0.7436217337;
+        fold_2[91] = 0.7315716072;
+        fold_2[92] = 0.7186345391;
+        fold_2[93] = 0.7047088637;
+        fold_2[94] = 0.6896767601;
+        fold_2[95] = 0.6734009108;
+        fold_2[96] = 0.6557202943;
+        fold_2[97] = 0.6364448402;
+        fold_2[98] = 0.6153485688;
+        fold_2[99] = 0.5921606903;
+        fold_2[100] = 0.5665539193;
+        fold_2[101] = 0.5381289295;
+        fold_2[102] = 0.5063933787;
+        fold_2[103] = 0.47073315;
+        fold_2[104] = 0.4303722225;
+        fold_2[105] = 0.3843155503;
+        fold_2[106] = 0.3312659247;
+        fold_2[107] = 0.2694998552;
+        fold_2[108] = 0.1966767932;
+        fold_2[109] = 0.1095358294;
+        fold_2[110] = 0.003393987745;
+        fold_2[111] = -0.1040028802;
+        fold_2[112] = -0.1920923242;
+        fold_2[113] = -0.2656393469;
+        fold_2[114] = -0.3279705091;
+        fold_2[115] = -0.3814696578;
+        fold_2[116] = -0.4278897766;
+        fold_2[117] = -0.4685487258;
+        fold_2[118] = -0.5044563616;
+        fold_2[119] = -0.5363995499;
+        fold_2[120] = -0.5650004958;
+        fold_2[121] = -0.5676277376;
+        fold_2[122] = -0.545608943;
+        fold_2[123] = -0.5216251172;
+        fold_2[124] = -0.4954009254;
+        fold_2[125] = -0.4666070735;
+        fold_2[126] = -0.4348464092;
+        fold_2[127] = -0.3996354923;
+        fold_2[128] = -0.3603798149;
+        fold_2[129] = -0.3163399611;
+        fold_2[130] = -0.2665845916;
+        fold_2[131] = -0.2099238522;
+        fold_2[132] = -0.1448129904;
+        fold_2[133] = -0.06920937281;
+        fold_2[134] = 0.0189579474;
+        fold_2[135] = 0.1019348852;
+        fold_2[136] = 0.172907554;
+        fold_2[137] = 0.2343052184;
+        fold_2[138] = 0.2879430943;
+        fold_2[139] = 0.3352048344;
+        fold_2[140] = 0.3771635871;
+        fold_2[141] = 0.4146644691;
+        fold_2[142] = 0.4483820782;
+        fold_2[143] = 0.4788614349;
+        fold_2[144] = 0.5065476686;
+        fold_2[145] = 0.5318078998;
+        fold_2[146] = 0.5549476117;
+        fold_2[147] = 0.576223065;
+        fold_2[148] = 0.5958508275;
+        fold_2[149] = 0.6140151734;
+        fold_2[150] = 0.6308738858;
+        fold_2[151] = 0.6465628523;
+        fold_2[152] = 0.6611997355;
+        fold_2[153] = 0.6748869294;
+        fold_2[154] = 0.6877139581;
+        fold_2[155] = 0.6925931401;
+        fold_2[156] = 0.6755415987;
+        fold_2[157] = 0.6569329565;
+        fold_2[158] = 0.6365437238;
+        fold_2[159] = 0.6141054921;
+        fold_2[160] = 0.5892930521;
+        fold_2[161] = 0.5617085284;
+        fold_2[162] = 0.5308598832;
+        fold_2[163] = 0.4961313087;
+        fold_2[164] = 0.4567416977;
+        fold_2[165] = 0.4116851906;
+        fold_2[166] = 0.3596440735;
+        fold_2[167] = 0.2988577649;
+        fold_2[168] = 0.2269196964;
+        fold_2[169] = 0.1404511108;
+        fold_2[170] = 0.0345549906;
+        fold_2[171] = -0.08308691439;
+        fold_2[172] = -0.1798594632;
+        fold_2[173] = -0.259554997;
+        fold_2[174] = -0.326327274;
+        fold_2[175] = -0.3830839556;
+        fold_2[176] = -0.4319212812;
+        fold_2[177] = -0.474388657;
+        fold_2[178] = -0.5116560503;
+        fold_2[179] = -0.544623441;
+        fold_2[180] = -0.5739944533;
+        fold_2[181] = -0.6003271365;
+        fold_2[182] = -0.6109475507;
+        fold_2[183] = -0.5895686806;
+        fold_2[184] = -0.5661619434;
+        fold_2[185] = -0.5404244477;
+        fold_2[186] = -0.5119898195;
+        fold_2[187] = -0.4804106515;
+        fold_2[188] = -0.4451347882;
+        fold_2[189] = -0.4054727657;
+        fold_2[190] = -0.3605522997;
+        fold_2[191] = -0.3092533873;
+        fold_2[192] = -0.2501136501;
+        fold_2[193] = -0.1811866822;
+        fold_2[194] = -0.0998237258;
+        fold_2[195] = -0.002325458569;
+        fold_2[196] = 0.09596728942;
+        fold_2[197] = 0.1779431078;
+        fold_2[198] = 0.2473476588;
+        fold_2[199] = 0.3068667711;
+        fold_2[200] = 0.3584720417;
+        fold_2[201] = 0.4036434517;
+        fold_2[202] = 0.4435136052;
+        fold_2[203] = 0.478963999;
+        fold_2[204] = 0.5106909591;
+        fold_2[205] = 0.5392518362;
+        fold_2[206] = 0.56509803;
+        fold_2[207] = 0.5885990231;
+        fold_2[208] = 0.6100601564;
+        fold_2[209] = 0.6297359696;
+        fold_2[210] = 0.6478403436;
+        fold_2[211] = 0.6645543074;
+        fold_2[212] = 0.658519418;
+        fold_2[213] = 0.6406121537;
+        fold_2[214] = 0.6211278553;
+        fold_2[215] = 0.5998486007;
+        fold_2[216] = 0.5765143776;
+        fold_2[217] = 0.5508124062;
+        fold_2[218] = 0.522363038;
+        fold_2[219] = 0.4907008769;
+        fold_2[220] = 0.4552491217;
+        fold_2[221] = 0.4152841095;
+        fold_2[222] = 0.3698853971;
+        fold_2[223] = 0.3178639957;
+        fold_2[224] = 0.2576567279;
+        fold_2[225] = 0.187166456;
+        fold_2[226] = 0.103512801;
+        fold_2[227] = 0.002628828896;
+        fold_2[228] = -0.09918255595;
+        fold_2[229] = -0.1835455764;
+        fold_2[230] = -0.2545841775;
+        fold_2[231] = -0.3152240342;
+        fold_2[232] = -0.367592706;
+        fold_2[233] = -0.4132744159;
+        fold_2[234] = -0.4534730876;
+        fold_2[235] = -0.4891200006;
+        fold_2[236] = -0.5209468346;
+        fold_2[237] = -0.5495364245;
+        fold_2[238] = -0.5753587781;
+        fold_2[239] = -0.5987971175;
+        fold_2[240] = -0.620167026;
+        fold_2[241] = -0.6397307408;
+        fold_2[242] = -0.6255537426;
+        fold_2[243] = -0.605865796;
+        fold_2[244] = -0.5844073505;
+        fold_2[245] = -0.5609283358;
+        fold_2[246] = -0.5351292603;
+        fold_2[247] = -0.5066483683;
+        fold_2[248] = -0.4750445715;
+        fold_2[249] = -0.4397744409;
+        fold_2[250] = -0.4001606981;
+        fold_2[251] = -0.3553483015;
+        fold_2[252] = -0.3042420289;
+        fold_2[253] = -0.2454157756;
+        fold_2[254] = -0.1769773894;
+        fold_2[255] = -0.09636135435;
+        fold_2[256] = 0.0;
+        fold_2[257] = 0.09636135435;
+        fold_2[258] = 0.1769773894;
+        fold_2[259] = 0.2454157756;
+        fold_2[260] = 0.3042420289;
+        fold_2[261] = 0.3553483015;
+        fold_2[262] = 0.4001606981;
+        fold_2[263] = 0.4397744409;
+        fold_2[264] = 0.4750445715;
+        fold_2[265] = 0.5066483683;
+        fold_2[266] = 0.5351292603;
+        fold_2[267] = 0.5609283358;
+        fold_2[268] = 0.5844073505;
+        fold_2[269] = 0.605865796;
+        fold_2[270] = 0.6255537426;
+        fold_2[271] = 0.6397307408;
+        fold_2[272] = 0.620167026;
+        fold_2[273] = 0.5987971175;
+        fold_2[274] = 0.5753587781;
+        fold_2[275] = 0.5495364245;
+        fold_2[276] = 0.5209468346;
+        fold_2[277] = 0.4891200006;
+        fold_2[278] = 0.4534730876;
+        fold_2[279] = 0.4132744159;
+        fold_2[280] = 0.367592706;
+        fold_2[281] = 0.3152240342;
+        fold_2[282] = 0.2545841775;
+        fold_2[283] = 0.1835455764;
+        fold_2[284] = 0.09918255595;
+        fold_2[285] = -0.002628828896;
+        fold_2[286] = -0.103512801;
+        fold_2[287] = -0.187166456;
+        fold_2[288] = -0.2576567279;
+        fold_2[289] = -0.3178639957;
+        fold_2[290] = -0.3698853971;
+        fold_2[291] = -0.4152841095;
+        fold_2[292] = -0.4552491217;
+        fold_2[293] = -0.4907008769;
+        fold_2[294] = -0.522363038;
+        fold_2[295] = -0.5508124062;
+        fold_2[296] = -0.5765143776;
+        fold_2[297] = -0.5998486007;
+        fold_2[298] = -0.6211278553;
+        fold_2[299] = -0.6406121537;
+        fold_2[300] = -0.658519418;
+        fold_2[301] = -0.6645543074;
+        fold_2[302] = -0.6478403436;
+        fold_2[303] = -0.6297359696;
+        fold_2[304] = -0.6100601564;
+        fold_2[305] = -0.5885990231;
+        fold_2[306] = -0.56509803;
+        fold_2[307] = -0.5392518362;
+        fold_2[308] = -0.5106909591;
+        fold_2[309] = -0.478963999;
+        fold_2[310] = -0.4435136052;
+        fold_2[311] = -0.4036434517;
+        fold_2[312] = -0.3584720417;
+        fold_2[313] = -0.3068667711;
+        fold_2[314] = -0.2473476588;
+        fold_2[315] = -0.1779431078;
+        fold_2[316] = -0.09596728942;
+        fold_2[317] = 0.002325458569;
+        fold_2[318] = 0.0998237258;
+        fold_2[319] = 0.1811866822;
+        fold_2[320] = 0.2501136501;
+        fold_2[321] = 0.3092533873;
+        fold_2[322] = 0.3605522997;
+        fold_2[323] = 0.4054727657;
+        fold_2[324] = 0.4451347882;
+        fold_2[325] = 0.4804106515;
+        fold_2[326] = 0.5119898195;
+        fold_2[327] = 0.5404244477;
+        fold_2[328] = 0.5661619434;
+        fold_2[329] = 0.5895686806;
+        fold_2[330] = 0.6109475507;
+        fold_2[331] = 0.6003271365;
+        fold_2[332] = 0.5739944533;
+        fold_2[333] = 0.544623441;
+        fold_2[334] = 0.5116560503;
+        fold_2[335] = 0.474388657;
+        fold_2[336] = 0.4319212812;
+        fold_2[337] = 0.3830839556;
+        fold_2[338] = 0.326327274;
+        fold_2[339] = 0.259554997;
+        fold_2[340] = 0.1798594632;
+        fold_2[341] = 0.08308691439;
+        fold_2[342] = -0.0345549906;
+        fold_2[343] = -0.1404511108;
+        fold_2[344] = -0.2269196964;
+        fold_2[345] = -0.2988577649;
+        fold_2[346] = -0.3596440735;
+        fold_2[347] = -0.4116851906;
+        fold_2[348] = -0.4567416977;
+        fold_2[349] = -0.4961313087;
+        fold_2[350] = -0.5308598832;
+        fold_2[351] = -0.5617085284;
+        fold_2[352] = -0.5892930521;
+        fold_2[353] = -0.6141054921;
+        fold_2[354] = -0.6365437238;
+        fold_2[355] = -0.6569329565;
+        fold_2[356] = -0.6755415987;
+        fold_2[357] = -0.6925931401;
+        fold_2[358] = -0.6877139581;
+        fold_2[359] = -0.6748869294;
+        fold_2[360] = -0.6611997355;
+        fold_2[361] = -0.6465628523;
+        fold_2[362] = -0.6308738858;
+        fold_2[363] = -0.6140151734;
+        fold_2[364] = -0.5958508275;
+        fold_2[365] = -0.576223065;
+        fold_2[366] = -0.5549476117;
+        fold_2[367] = -0.5318078998;
+        fold_2[368] = -0.5065476686;
+        fold_2[369] = -0.4788614349;
+        fold_2[370] = -0.4483820782;
+        fold_2[371] = -0.4146644691;
+        fold_2[372] = -0.3771635871;
+        fold_2[373] = -0.3352048344;
+        fold_2[374] = -0.2879430943;
+        fold_2[375] = -0.2343052184;
+        fold_2[376] = -0.172907554;
+        fold_2[377] = -0.1019348852;
+        fold_2[378] = -0.0189579474;
+        fold_2[379] = 0.06920937281;
+        fold_2[380] = 0.1448129904;
+        fold_2[381] = 0.2099238522;
+        fold_2[382] = 0.2665845916;
+        fold_2[383] = 0.3163399611;
+        fold_2[384] = 0.3603798149;
+        fold_2[385] = 0.3996354923;
+        fold_2[386] = 0.4348464092;
+        fold_2[387] = 0.4666070735;
+        fold_2[388] = 0.4954009254;
+        fold_2[389] = 0.5216251172;
+        fold_2[390] = 0.545608943;
+        fold_2[391] = 0.5676277376;
+        fold_2[392] = 0.5650004958;
+        fold_2[393] = 0.5363995499;
+        fold_2[394] = 0.5044563616;
+        fold_2[395] = 0.4685487258;
+        fold_2[396] = 0.4278897766;
+        fold_2[397] = 0.3814696578;
+        fold_2[398] = 0.3279705091;
+        fold_2[399] = 0.2656393469;
+        fold_2[400] = 0.1920923242;
+        fold_2[401] = 0.1040028802;
+        fold_2[402] = -0.003393987745;
+        fold_2[403] = -0.1095358294;
+        fold_2[404] = -0.1966767932;
+        fold_2[405] = -0.2694998552;
+        fold_2[406] = -0.3312659247;
+        fold_2[407] = -0.3843155503;
+        fold_2[408] = -0.4303722225;
+        fold_2[409] = -0.47073315;
+        fold_2[410] = -0.5063933787;
+        fold_2[411] = -0.5381289295;
+        fold_2[412] = -0.5665539193;
+        fold_2[413] = -0.5921606903;
+        fold_2[414] = -0.6153485688;
+        fold_2[415] = -0.6364448402;
+        fold_2[416] = -0.6557202943;
+        fold_2[417] = -0.6734009108;
+        fold_2[418] = -0.6896767601;
+        fold_2[419] = -0.7047088637;
+        fold_2[420] = -0.7186345391;
+        fold_2[421] = -0.7315716072;
+        fold_2[422] = -0.7436217337;
+        fold_2[423] = -0.7548731062;
+        fold_2[424] = -0.7654025961;
+        fold_2[425] = -0.7752775176;
+        fold_2[426] = -0.7845570677;
+        fold_2[427] = -0.7932935143;
+        fold_2[428] = -0.8015331811;
+        fold_2[429] = -0.8093172692;
+        fold_2[430] = -0.8166825462;
+        fold_2[431] = -0.8236619269;
+        fold_2[432] = -0.8302849649;
+        fold_2[433] = -0.8365782715;
+        fold_2[434] = -0.8425658723;
+        fold_2[435] = -0.8482695142;
+        fold_2[436] = -0.8537089293;
+        fold_2[437] = -0.8589020627;
+        fold_2[438] = -0.8638652705;
+        fold_2[439] = -0.8686134921;
+        fold_2[440] = -0.8731603996;
+        fold_2[441] = -0.8775185304;
+        fold_2[442] = -0.8816994016;
+        fold_2[443] = -0.8857136124;
+        fold_2[444] = -0.8895709331;
+        fold_2[445] = -0.8932803854;
+        fold_2[446] = -0.8968503119;
+        fold_2[447] = -0.9002884395;
+        fold_2[448] = -0.9036019347;
+        fold_2[449] = -0.9067974538;
+        fold_2[450] = -0.9098811874;
+        fold_2[451] = -0.9128589003;
+        fold_2[452] = -0.9157359677;
+        fold_2[453] = -0.9185174075;
+        fold_2[454] = -0.9212079094;
+        fold_2[455] = -0.9238118615;
+        fold_2[456] = -0.9263333739;
+        fold_2[457] = -0.9287763006;
+        fold_2[458] = -0.9311442591;
+        fold_2[459] = -0.9334406481;
+        fold_2[460] = -0.935668664;
+        fold_2[461] = -0.9378313157;
+        fold_2[462] = -0.939931438;
+        fold_2[463] = -0.9419717041;
+        fold_2[464] = -0.9439546371;
+        fold_2[465] = -0.9458826201;
+        fold_2[466] = -0.947757906;
+        fold_2[467] = -0.9495826263;
+        fold_2[468] = -0.9513587989;
+        fold_2[469] = -0.9530883359;
+        fold_2[470] = -0.9547730501;
+        fold_2[471] = -0.9564146617;
+        fold_2[472] = -0.958014804;
+        fold_2[473] = -0.9595750288;
+        fold_2[474] = -0.9610968112;
+        fold_2[475] = -0.9625815548;
+        fold_2[476] = -0.9640305956;
+        fold_2[477] = -0.965445206;
+        fold_2[478] = -0.9668265989;
+        fold_2[479] = -0.9681759305;
+        fold_2[480] = -0.9694943044;
+        fold_2[481] = -0.9707827737;
+        fold_2[482] = -0.9720423447;
+        fold_2[483] = -0.9732739786;
+        fold_2[484] = -0.9744785949;
+        fold_2[485] = -0.9756570727;
+        fold_2[486] = -0.9768102539;
+        fold_2[487] = -0.9779389442;
+        fold_2[488] = -0.9790439155;
+        fold_2[489] = -0.9801259079;
+        fold_2[490] = -0.9811856308;
+        fold_2[491] = -0.9822237646;
+        fold_2[492] = -0.9832409624;
+        fold_2[493] = -0.9842378513;
+        fold_2[494] = -0.9852150334;
+        fold_2[495] = -0.9861730874;
+        fold_2[496] = -0.9871125695;
+        fold_2[497] = -0.9880340145;
+        fold_2[498] = -0.9889379369;
+        fold_2[499] = -0.9898248319;
+        fold_2[500] = -0.990695176;
+        fold_2[501] = -0.9915494283;
+        fold_2[502] = -0.992388031;
+        fold_2[503] = -0.9932114103;
+        fold_2[504] = -0.9940199768;
+        fold_2[505] = -0.9948141269;
+        fold_2[506] = -0.9955942426;
+        fold_2[507] = -0.9963606927;
+        fold_2[508] = -0.9971138332;
+        fold_2[509] = -0.9978540078;
+        fold_2[510] = -0.9985815484;
+        fold_2[511] = -0.9992967758;
+        fold_2[512] = -1.0;
+        fold_2[513] = -1.000691521;
+        fold_2[514] = -1.001371627;
+        fold_2[515] = -1.001371627;
+        svf_shift[0] = 0.75;
+        svf_shift[1] = 0.7591880421;
+        svf_shift[2] = 0.7683455389;
+        svf_shift[3] = 0.7774424499;
+        svf_shift[4] = 0.7864497239;
+        svf_shift[5] = 0.7953397451;
+        svf_shift[6] = 0.804086724;
+        svf_shift[7] = 0.8126670211;
+        svf_shift[8] = 0.8210593968;
+        svf_shift[9] = 0.8292451828;
+        svf_shift[10] = 0.8372083767;
+        svf_shift[11] = 0.8449356653;
+        svf_shift[12] = 0.8524163823;
+        svf_shift[13] = 0.8596424124;
+        svf_shift[14] = 0.8666080494;
+        svf_shift[15] = 0.8733098228;
+        svf_shift[16] = 0.8797462999;
+        svf_shift[17] = 0.8859178746;
+        svf_shift[18] = 0.891826552;
+        svf_shift[19] = 0.8974757332;
+        svf_shift[20] = 0.9028700082;
+        svf_shift[21] = 0.9080149595;
+        svf_shift[22] = 0.91291698;
+        svf_shift[23] = 0.9175831064;
+        svf_shift[24] = 0.9220208696;
+        svf_shift[25] = 0.9262381615;
+        svf_shift[26] = 0.9302431183;
+        svf_shift[27] = 0.9340440198;
+        svf_shift[28] = 0.9376492031;
+        svf_shift[29] = 0.9410669892;
+        svf_shift[30] = 0.944305623;
+        svf_shift[31] = 0.9473732226;
+        svf_shift[32] = 0.9502777394;
+        svf_shift[33] = 0.9530269262;
+        svf_shift[34] = 0.9556283121;
+        svf_shift[35] = 0.9580891845;
+        svf_shift[36] = 0.9604165758;
+        svf_shift[37] = 0.9626172547;
+        svf_shift[38] = 0.9646977214;
+        svf_shift[39] = 0.9666642057;
+        svf_shift[40] = 0.9685226683;
+        svf_shift[41] = 0.970278803;
+        svf_shift[42] = 0.9719380415;
+        svf_shift[43] = 0.9735055596;
+        svf_shift[44] = 0.9749862835;
+        svf_shift[45] = 0.9763848977;
+        svf_shift[46] = 0.9777058532;
+        svf_shift[47] = 0.978953376;
+        svf_shift[48] = 0.9801314757;
+        svf_shift[49] = 0.9812439545;
+        svf_shift[50] = 0.9822944161;
+        svf_shift[51] = 0.9832862746;
+        svf_shift[52] = 0.9842227627;
+        svf_shift[53] = 0.9851069409;
+        svf_shift[54] = 0.9859417053;
+        svf_shift[55] = 0.9867297957;
+        svf_shift[56] = 0.9874738036;
+        svf_shift[57] = 0.9881761792;
+        svf_shift[58] = 0.9888392394;
+        svf_shift[59] = 0.9894651739;
+        svf_shift[60] = 0.9900560522;
+        svf_shift[61] = 0.99061383;
+        svf_shift[62] = 0.9911403551;
+        svf_shift[63] = 0.9916373732;
+        svf_shift[64] = 0.9921065333;
+        svf_shift[65] = 0.9925493929;
+        svf_shift[66] = 0.9929674233;
+        svf_shift[67] = 0.9933620136;
+        svf_shift[68] = 0.9937344761;
+        svf_shift[69] = 0.9940860496;
+        svf_shift[70] = 0.9944179041;
+        svf_shift[71] = 0.9947311441;
+        svf_shift[72] = 0.9950268127;
+        svf_shift[73] = 0.9953058946;
+        svf_shift[74] = 0.9955693195;
+        svf_shift[75] = 0.995817965;
+        svf_shift[76] = 0.9960526598;
+        svf_shift[77] = 0.9962741861;
+        svf_shift[78] = 0.9964832825;
+        svf_shift[79] = 0.9966806459;
+        svf_shift[80] = 0.9968669346;
+        svf_shift[81] = 0.9970427696;
+        svf_shift[82] = 0.9972087374;
+        svf_shift[83] = 0.9973653916;
+        svf_shift[84] = 0.9975132546;
+        svf_shift[85] = 0.9976528197;
+        svf_shift[86] = 0.9977845524;
+        svf_shift[87] = 0.9979088923;
+        svf_shift[88] = 0.998026254;
+        svf_shift[89] = 0.9981370293;
+        svf_shift[90] = 0.9982415876;
+        svf_shift[91] = 0.9983402778;
+        svf_shift[92] = 0.9984334293;
+        svf_shift[93] = 0.9985213529;
+        svf_shift[94] = 0.9986043419;
+        svf_shift[95] = 0.9986826732;
+        svf_shift[96] = 0.9987566083;
+        svf_shift[97] = 0.9988263939;
+        svf_shift[98] = 0.9988922628;
+        svf_shift[99] = 0.9989544348;
+        svf_shift[100] = 0.9990131175;
+        svf_shift[101] = 0.9990685067;
+        svf_shift[102] = 0.9991207871;
+        svf_shift[103] = 0.9991701333;
+        svf_shift[104] = 0.9992167099;
+        svf_shift[105] = 0.9992606725;
+        svf_shift[106] = 0.9993021676;
+        svf_shift[107] = 0.9993413338;
+        svf_shift[108] = 0.9993783018;
+        svf_shift[109] = 0.999413195;
+        svf_shift[110] = 0.9994461297;
+        svf_shift[111] = 0.999477216;
+        svf_shift[112] = 0.9995065576;
+        svf_shift[113] = 0.9995342523;
+        svf_shift[114] = 0.9995603927;
+        svf_shift[115] = 0.9995850659;
+        svf_shift[116] = 0.9996083544;
+        svf_shift[117] = 0.9996303357;
+        svf_shift[118] = 0.9996510834;
+        svf_shift[119] = 0.9996706665;
+        svf_shift[120] = 0.9996891506;
+        svf_shift[121] = 0.9997065972;
+        svf_shift[122] = 0.9997230647;
+        svf_shift[123] = 0.9997386078;
+        svf_shift[124] = 0.9997532786;
+        svf_shift[125] = 0.999767126;
+        svf_shift[126] = 0.9997801962;
+        svf_shift[127] = 0.9997925329;
+        svf_shift[128] = 0.9998041771;
+        svf_shift[129] = 0.9998151678;
+        svf_shift[130] = 0.9998255416;
+        svf_shift[131] = 0.9998353332;
+        svf_shift[132] = 0.9998445753;
+        svf_shift[133] = 0.9998532986;
+        svf_shift[134] = 0.9998615323;
+        svf_shift[135] = 0.9998693039;
+        svf_shift[136] = 0.9998766393;
+        svf_shift[137] = 0.999883563;
+        svf_shift[138] = 0.9998900981;
+        svf_shift[139] = 0.9998962664;
+        svf_shift[140] = 0.9999020885;
+        svf_shift[141] = 0.9999075839;
+        svf_shift[142] = 0.9999127708;
+        svf_shift[143] = 0.9999176666;
+        svf_shift[144] = 0.9999222876;
+        svf_shift[145] = 0.9999266493;
+        svf_shift[146] = 0.9999307661;
+        svf_shift[147] = 0.9999346519;
+        svf_shift[148] = 0.9999383196;
+        svf_shift[149] = 0.9999417815;
+        svf_shift[150] = 0.9999450491;
+        svf_shift[151] = 0.9999481332;
+        svf_shift[152] = 0.9999510443;
+        svf_shift[153] = 0.9999537919;
+        svf_shift[154] = 0.9999563854;
+        svf_shift[155] = 0.9999588333;
+        svf_shift[156] = 0.9999611438;
+        svf_shift[157] = 0.9999633246;
+        svf_shift[158] = 0.9999653831;
+        svf_shift[159] = 0.999967326;
+        svf_shift[160] = 0.9999691598;
+        svf_shift[161] = 0.9999708907;
+        svf_shift[162] = 0.9999725245;
+        svf_shift[163] = 0.9999740666;
+        svf_shift[164] = 0.9999755221;
+        svf_shift[165] = 0.999976896;
+        svf_shift[166] = 0.9999781927;
+        svf_shift[167] = 0.9999794167;
+        svf_shift[168] = 0.9999805719;
+        svf_shift[169] = 0.9999816623;
+        svf_shift[170] = 0.9999826915;
+        svf_shift[171] = 0.999983663;
+        svf_shift[172] = 0.9999845799;
+        svf_shift[173] = 0.9999854454;
+        svf_shift[174] = 0.9999862623;
+        svf_shift[175] = 0.9999870333;
+        svf_shift[176] = 0.9999877611;
+        svf_shift[177] = 0.999988448;
+        svf_shift[178] = 0.9999890964;
+        svf_shift[179] = 0.9999897083;
+        svf_shift[180] = 0.999990286;
+        svf_shift[181] = 0.9999908312;
+        svf_shift[182] = 0.9999913458;
+        svf_shift[183] = 0.9999918315;
+        svf_shift[184] = 0.99999229;
+        svf_shift[185] = 0.9999927227;
+        svf_shift[186] = 0.9999931311;
+        svf_shift[187] = 0.9999935167;
+        svf_shift[188] = 0.9999938805;
+        svf_shift[189] = 0.999994224;
+        svf_shift[190] = 0.9999945482;
+        svf_shift[191] = 0.9999948542;
+        svf_shift[192] = 0.999995143;
+        svf_shift[193] = 0.9999954156;
+        svf_shift[194] = 0.9999956729;
+        svf_shift[195] = 0.9999959157;
+        svf_shift[196] = 0.999996145;
+        svf_shift[197] = 0.9999963613;
+        svf_shift[198] = 0.9999965656;
+        svf_shift[199] = 0.9999967583;
+        svf_shift[200] = 0.9999969403;
+        svf_shift[201] = 0.999997112;
+        svf_shift[202] = 0.9999972741;
+        svf_shift[203] = 0.9999974271;
+        svf_shift[204] = 0.9999975715;
+        svf_shift[205] = 0.9999977078;
+        svf_shift[206] = 0.9999978364;
+        svf_shift[207] = 0.9999979579;
+        svf_shift[208] = 0.9999980725;
+        svf_shift[209] = 0.9999981807;
+        svf_shift[210] = 0.9999982828;
+        svf_shift[211] = 0.9999983792;
+        svf_shift[212] = 0.9999984701;
+        svf_shift[213] = 0.999998556;
+        svf_shift[214] = 0.999998637;
+        svf_shift[215] = 0.9999987135;
+        svf_shift[216] = 0.9999987857;
+        svf_shift[217] = 0.9999988539;
+        svf_shift[218] = 0.9999989182;
+        svf_shift[219] = 0.9999989789;
+        svf_shift[220] = 0.9999990362;
+        svf_shift[221] = 0.9999990903;
+        svf_shift[222] = 0.9999991414;
+        svf_shift[223] = 0.9999991896;
+        svf_shift[224] = 0.9999992351;
+        svf_shift[225] = 0.999999278;
+        svf_shift[226] = 0.9999993185;
+        svf_shift[227] = 0.9999993568;
+        svf_shift[228] = 0.9999993929;
+        svf_shift[229] = 0.9999994269;
+        svf_shift[230] = 0.9999994591;
+        svf_shift[231] = 0.9999994895;
+        svf_shift[232] = 0.9999995181;
+        svf_shift[233] = 0.9999995452;
+        svf_shift[234] = 0.9999995707;
+        svf_shift[235] = 0.9999995948;
+        svf_shift[236] = 0.9999996175;
+        svf_shift[237] = 0.999999639;
+        svf_shift[238] = 0.9999996593;
+        svf_shift[239] = 0.9999996784;
+        svf_shift[240] = 0.9999996964;
+        svf_shift[241] = 0.9999997135;
+        svf_shift[242] = 0.9999997296;
+        svf_shift[243] = 0.9999997447;
+        svf_shift[244] = 0.9999997591;
+        svf_shift[245] = 0.9999997726;
+        svf_shift[246] = 0.9999997853;
+        svf_shift[247] = 0.9999997974;
+        svf_shift[248] = 0.9999998088;
+        svf_shift[249] = 0.9999998195;
+        svf_shift[250] = 0.9999998296;
+        svf_shift[251] = 0.9999998392;
+        svf_shift[252] = 0.9999998482;
+        svf_shift[253] = 0.9999998567;
+        svf_shift[254] = 0.9999998648;
+        svf_shift[255] = 0.9999998724;
+        svf_shift[256] = 0.9999998795;
+        downsampler_fir[0] = 0.02442415;
+        downsampler_fir[1] = 0.09297315;
+        downsampler_fir[2] = 0.16712938;
+        downsampler_fir[3] = 0.21547332;
+        waveshapers[0] = -0.999969482421875;
+        waveshapers[1] = -0.820068359375;
+        waveshapers[2] = -0.760528564453125;
+        waveshapers[3] = -0.722076416015625;
+        waveshapers[4] = -0.6942138671875;
+        waveshapers[5] = -0.672821044921875;
+        waveshapers[6] = -0.65570068359375;
+        waveshapers[7] = -0.64166259765625;
+        waveshapers[8] = -0.6298828125;
+        waveshapers[9] = -0.61981201171875;
+        waveshapers[10] = -0.611114501953125;
+        waveshapers[11] = -0.603485107421875;
+        waveshapers[12] = -0.59674072265625;
+        waveshapers[13] = -0.59075927734375;
+        waveshapers[14] = -0.585357666015625;
+        waveshapers[15] = -0.580474853515625;
+        waveshapers[16] = -0.576019287109375;
+        waveshapers[17] = -0.57196044921875;
+        waveshapers[18] = -0.5682373046875;
+        waveshapers[19] = -0.564788818359375;
+        waveshapers[20] = -0.56158447265625;
+        waveshapers[21] = -0.55859375;
+        waveshapers[22] = -0.555816650390625;
+        waveshapers[23] = -0.55322265625;
+        waveshapers[24] = -0.550750732421875;
+        waveshapers[25] = -0.548431396484375;
+        waveshapers[26] = -0.5462646484375;
+        waveshapers[27] = -0.544189453125;
+        waveshapers[28] = -0.542205810546875;
+        waveshapers[29] = -0.54034423828125;
+        waveshapers[30] = -0.538543701171875;
+        waveshapers[31] = -0.536834716796875;
+        waveshapers[32] = -0.535186767578125;
+        waveshapers[33] = -0.533599853515625;
+        waveshapers[34] = -0.532073974609375;
+        waveshapers[35] = -0.530609130859375;
+        waveshapers[36] = -0.529205322265625;
+        waveshapers[37] = -0.52783203125;
+        waveshapers[38] = -0.526519775390625;
+        waveshapers[39] = -0.525238037109375;
+        waveshapers[40] = -0.52398681640625;
+        waveshapers[41] = -0.52276611328125;
+        waveshapers[42] = -0.5216064453125;
+        waveshapers[43] = -0.52044677734375;
+        waveshapers[44] = -0.519317626953125;
+        waveshapers[45] = -0.518218994140625;
+        waveshapers[46] = -0.517120361328125;
+        waveshapers[47] = -0.516082763671875;
+        waveshapers[48] = -0.515045166015625;
+        waveshapers[49] = -0.514007568359375;
+        waveshapers[50] = -0.51300048828125;
+        waveshapers[51] = -0.51202392578125;
+        waveshapers[52] = -0.51104736328125;
+        waveshapers[53] = -0.510101318359375;
+        waveshapers[54] = -0.509124755859375;
+        waveshapers[55] = -0.5081787109375;
+        waveshapers[56] = -0.50726318359375;
+        waveshapers[57] = -0.50634765625;
+        waveshapers[58] = -0.505401611328125;
+        waveshapers[59] = -0.504486083984375;
+        waveshapers[60] = -0.50360107421875;
+        waveshapers[61] = -0.502685546875;
+        waveshapers[62] = -0.50177001953125;
+        waveshapers[63] = -0.500885009765625;
+        waveshapers[64] = -0.5;
+        waveshapers[65] = -0.49908447265625;
+        waveshapers[66] = -0.498199462890625;
+        waveshapers[67] = -0.497283935546875;
+        waveshapers[68] = -0.496368408203125;
+        waveshapers[69] = -0.4954833984375;
+        waveshapers[70] = -0.49456787109375;
+        waveshapers[71] = -0.493621826171875;
+        waveshapers[72] = -0.492706298828125;
+        waveshapers[73] = -0.491790771484375;
+        waveshapers[74] = -0.4908447265625;
+        waveshapers[75] = -0.4898681640625;
+        waveshapers[76] = -0.488922119140625;
+        waveshapers[77] = -0.487945556640625;
+        waveshapers[78] = -0.486968994140625;
+        waveshapers[79] = -0.4859619140625;
+        waveshapers[80] = -0.48492431640625;
+        waveshapers[81] = -0.48388671875;
+        waveshapers[82] = -0.48284912109375;
+        waveshapers[83] = -0.48175048828125;
+        waveshapers[84] = -0.48065185546875;
+        waveshapers[85] = -0.479522705078125;
+        waveshapers[86] = -0.478363037109375;
+        waveshapers[87] = -0.477203369140625;
+        waveshapers[88] = -0.475982666015625;
+        waveshapers[89] = -0.4747314453125;
+        waveshapers[90] = -0.47344970703125;
+        waveshapers[91] = -0.472137451171875;
+        waveshapers[92] = -0.47076416015625;
+        waveshapers[93] = -0.4693603515625;
+        waveshapers[94] = -0.4678955078125;
+        waveshapers[95] = -0.46636962890625;
+        waveshapers[96] = -0.46478271484375;
+        waveshapers[97] = -0.463134765625;
+        waveshapers[98] = -0.46142578125;
+        waveshapers[99] = -0.459625244140625;
+        waveshapers[100] = -0.457763671875;
+        waveshapers[101] = -0.455780029296875;
+        waveshapers[102] = -0.453704833984375;
+        waveshapers[103] = -0.4515380859375;
+        waveshapers[104] = -0.44921875;
+        waveshapers[105] = -0.446746826171875;
+        waveshapers[106] = -0.44415283203125;
+        waveshapers[107] = -0.441375732421875;
+        waveshapers[108] = -0.438385009765625;
+        waveshapers[109] = -0.4351806640625;
+        waveshapers[110] = -0.431732177734375;
+        waveshapers[111] = -0.428009033203125;
+        waveshapers[112] = -0.4239501953125;
+        waveshapers[113] = -0.41949462890625;
+        waveshapers[114] = -0.41461181640625;
+        waveshapers[115] = -0.409210205078125;
+        waveshapers[116] = -0.403228759765625;
+        waveshapers[117] = -0.396484375;
+        waveshapers[118] = -0.38885498046875;
+        waveshapers[119] = -0.380157470703125;
+        waveshapers[120] = -0.370086669921875;
+        waveshapers[121] = -0.358306884765625;
+        waveshapers[122] = -0.344268798828125;
+        waveshapers[123] = -0.3271484375;
+        waveshapers[124] = -0.305755615234375;
+        waveshapers[125] = -0.27789306640625;
+        waveshapers[126] = -0.23944091796875;
+        waveshapers[127] = -0.179901123046875;
+        waveshapers[128] = 0.0;
+        waveshapers[129] = 0.179901123046875;
+        waveshapers[130] = 0.23944091796875;
+        waveshapers[131] = 0.27789306640625;
+        waveshapers[132] = 0.305755615234375;
+        waveshapers[133] = 0.3271484375;
+        waveshapers[134] = 0.344268798828125;
+        waveshapers[135] = 0.358306884765625;
+        waveshapers[136] = 0.370086669921875;
+        waveshapers[137] = 0.380157470703125;
+        waveshapers[138] = 0.38885498046875;
+        waveshapers[139] = 0.396484375;
+        waveshapers[140] = 0.403228759765625;
+        waveshapers[141] = 0.409210205078125;
+        waveshapers[142] = 0.41461181640625;
+        waveshapers[143] = 0.41949462890625;
+        waveshapers[144] = 0.4239501953125;
+        waveshapers[145] = 0.428009033203125;
+        waveshapers[146] = 0.431732177734375;
+        waveshapers[147] = 0.4351806640625;
+        waveshapers[148] = 0.438385009765625;
+        waveshapers[149] = 0.441375732421875;
+        waveshapers[150] = 0.44415283203125;
+        waveshapers[151] = 0.446746826171875;
+        waveshapers[152] = 0.44921875;
+        waveshapers[153] = 0.4515380859375;
+        waveshapers[154] = 0.453704833984375;
+        waveshapers[155] = 0.455780029296875;
+        waveshapers[156] = 0.457763671875;
+        waveshapers[157] = 0.459625244140625;
+        waveshapers[158] = 0.46142578125;
+        waveshapers[159] = 0.463134765625;
+        waveshapers[160] = 0.46478271484375;
+        waveshapers[161] = 0.46636962890625;
+        waveshapers[162] = 0.4678955078125;
+        waveshapers[163] = 0.4693603515625;
+        waveshapers[164] = 0.47076416015625;
+        waveshapers[165] = 0.472137451171875;
+        waveshapers[166] = 0.47344970703125;
+        waveshapers[167] = 0.4747314453125;
+        waveshapers[168] = 0.475982666015625;
+        waveshapers[169] = 0.477203369140625;
+        waveshapers[170] = 0.478363037109375;
+        waveshapers[171] = 0.479522705078125;
+        waveshapers[172] = 0.48065185546875;
+        waveshapers[173] = 0.48175048828125;
+        waveshapers[174] = 0.48284912109375;
+        waveshapers[175] = 0.48388671875;
+        waveshapers[176] = 0.48492431640625;
+        waveshapers[177] = 0.4859619140625;
+        waveshapers[178] = 0.486968994140625;
+        waveshapers[179] = 0.487945556640625;
+        waveshapers[180] = 0.488922119140625;
+        waveshapers[181] = 0.4898681640625;
+        waveshapers[182] = 0.4908447265625;
+        waveshapers[183] = 0.491790771484375;
+        waveshapers[184] = 0.492706298828125;
+        waveshapers[185] = 0.493621826171875;
+        waveshapers[186] = 0.49456787109375;
+        waveshapers[187] = 0.4954833984375;
+        waveshapers[188] = 0.496368408203125;
+        waveshapers[189] = 0.497283935546875;
+        waveshapers[190] = 0.498199462890625;
+        waveshapers[191] = 0.49908447265625;
+        waveshapers[192] = 0.5;
+        waveshapers[193] = 0.500885009765625;
+        waveshapers[194] = 0.50177001953125;
+        waveshapers[195] = 0.502685546875;
+        waveshapers[196] = 0.50360107421875;
+        waveshapers[197] = 0.504486083984375;
+        waveshapers[198] = 0.505401611328125;
+        waveshapers[199] = 0.50634765625;
+        waveshapers[200] = 0.50726318359375;
+        waveshapers[201] = 0.5081787109375;
+        waveshapers[202] = 0.509124755859375;
+        waveshapers[203] = 0.510101318359375;
+        waveshapers[204] = 0.51104736328125;
+        waveshapers[205] = 0.51202392578125;
+        waveshapers[206] = 0.51300048828125;
+        waveshapers[207] = 0.514007568359375;
+        waveshapers[208] = 0.515045166015625;
+        waveshapers[209] = 0.516082763671875;
+        waveshapers[210] = 0.517120361328125;
+        waveshapers[211] = 0.518218994140625;
+        waveshapers[212] = 0.519317626953125;
+        waveshapers[213] = 0.52044677734375;
+        waveshapers[214] = 0.5216064453125;
+        waveshapers[215] = 0.52276611328125;
+        waveshapers[216] = 0.52398681640625;
+        waveshapers[217] = 0.525238037109375;
+        waveshapers[218] = 0.526519775390625;
+        waveshapers[219] = 0.52783203125;
+        waveshapers[220] = 0.529205322265625;
+        waveshapers[221] = 0.530609130859375;
+        waveshapers[222] = 0.532073974609375;
+        waveshapers[223] = 0.533599853515625;
+        waveshapers[224] = 0.535186767578125;
+        waveshapers[225] = 0.536834716796875;
+        waveshapers[226] = 0.538543701171875;
+        waveshapers[227] = 0.54034423828125;
+        waveshapers[228] = 0.542205810546875;
+        waveshapers[229] = 0.544189453125;
+        waveshapers[230] = 0.5462646484375;
+        waveshapers[231] = 0.548431396484375;
+        waveshapers[232] = 0.550750732421875;
+        waveshapers[233] = 0.55322265625;
+        waveshapers[234] = 0.555816650390625;
+        waveshapers[235] = 0.55859375;
+        waveshapers[236] = 0.56158447265625;
+        waveshapers[237] = 0.564788818359375;
+        waveshapers[238] = 0.5682373046875;
+        waveshapers[239] = 0.57196044921875;
+        waveshapers[240] = 0.576019287109375;
+        waveshapers[241] = 0.580474853515625;
+        waveshapers[242] = 0.585357666015625;
+        waveshapers[243] = 0.59075927734375;
+        waveshapers[244] = 0.59674072265625;
+        waveshapers[245] = 0.603485107421875;
+        waveshapers[246] = 0.611114501953125;
+        waveshapers[247] = 0.61981201171875;
+        waveshapers[248] = 0.6298828125;
+        waveshapers[249] = 0.64166259765625;
+        waveshapers[250] = 0.65570068359375;
+        waveshapers[251] = 0.672821044921875;
+        waveshapers[252] = 0.6942138671875;
+        waveshapers[253] = 0.722076416015625;
+        waveshapers[254] = 0.760528564453125;
+        waveshapers[255] = 0.820068359375;
+        waveshapers[256] = 0.999969482421875;
+        waveshapers[257] = -0.999969482421875;
+        waveshapers[258] = -0.943634033203125;
+        waveshapers[259] = -0.920196533203125;
+        waveshapers[260] = -0.902130126953125;
+        waveshapers[261] = -0.8868408203125;
+        waveshapers[262] = -0.873321533203125;
+        waveshapers[263] = -0.861053466796875;
+        waveshapers[264] = -0.849700927734375;
+        waveshapers[265] = -0.839111328125;
+        waveshapers[266] = -0.829132080078125;
+        waveshapers[267] = -0.81964111328125;
+        waveshapers[268] = -0.810577392578125;
+        waveshapers[269] = -0.8018798828125;
+        waveshapers[270] = -0.793487548828125;
+        waveshapers[271] = -0.785400390625;
+        waveshapers[272] = -0.777557373046875;
+        waveshapers[273] = -0.769927978515625;
+        waveshapers[274] = -0.76251220703125;
+        waveshapers[275] = -0.7552490234375;
+        waveshapers[276] = -0.748199462890625;
+        waveshapers[277] = -0.74127197265625;
+        waveshapers[278] = -0.7344970703125;
+        waveshapers[279] = -0.72784423828125;
+        waveshapers[280] = -0.7213134765625;
+        waveshapers[281] = -0.714874267578125;
+        waveshapers[282] = -0.70855712890625;
+        waveshapers[283] = -0.70233154296875;
+        waveshapers[284] = -0.696197509765625;
+        waveshapers[285] = -0.69012451171875;
+        waveshapers[286] = -0.684173583984375;
+        waveshapers[287] = -0.678253173828125;
+        waveshapers[288] = -0.67242431640625;
+        waveshapers[289] = -0.666656494140625;
+        waveshapers[290] = -0.660919189453125;
+        waveshapers[291] = -0.6552734375;
+        waveshapers[292] = -0.649658203125;
+        waveshapers[293] = -0.64410400390625;
+        waveshapers[294] = -0.63861083984375;
+        waveshapers[295] = -0.633148193359375;
+        waveshapers[296] = -0.627716064453125;
+        waveshapers[297] = -0.622344970703125;
+        waveshapers[298] = -0.61700439453125;
+        waveshapers[299] = -0.611663818359375;
+        waveshapers[300] = -0.60638427734375;
+        waveshapers[301] = -0.60113525390625;
+        waveshapers[302] = -0.595916748046875;
+        waveshapers[303] = -0.590728759765625;
+        waveshapers[304] = -0.5855712890625;
+        waveshapers[305] = -0.580413818359375;
+        waveshapers[306] = -0.575286865234375;
+        waveshapers[307] = -0.5701904296875;
+        waveshapers[308] = -0.565093994140625;
+        waveshapers[309] = -0.560028076171875;
+        waveshapers[310] = -0.554962158203125;
+        waveshapers[311] = -0.5499267578125;
+        waveshapers[312] = -0.544891357421875;
+        waveshapers[313] = -0.539886474609375;
+        waveshapers[314] = -0.534881591796875;
+        waveshapers[315] = -0.529876708984375;
+        waveshapers[316] = -0.524871826171875;
+        waveshapers[317] = -0.5198974609375;
+        waveshapers[318] = -0.514923095703125;
+        waveshapers[319] = -0.509918212890625;
+        waveshapers[320] = -0.50494384765625;
+        waveshapers[321] = -0.5;
+        waveshapers[322] = -0.495025634765625;
+        waveshapers[323] = -0.49005126953125;
+        waveshapers[324] = -0.48504638671875;
+        waveshapers[325] = -0.480072021484375;
+        waveshapers[326] = -0.47509765625;
+        waveshapers[327] = -0.4700927734375;
+        waveshapers[328] = -0.465087890625;
+        waveshapers[329] = -0.4600830078125;
+        waveshapers[330] = -0.455078125;
+        waveshapers[331] = -0.450042724609375;
+        waveshapers[332] = -0.44500732421875;
+        waveshapers[333] = -0.43994140625;
+        waveshapers[334] = -0.43487548828125;
+        waveshapers[335] = -0.429779052734375;
+        waveshapers[336] = -0.4246826171875;
+        waveshapers[337] = -0.4195556640625;
+        waveshapers[338] = -0.414398193359375;
+        waveshapers[339] = -0.40924072265625;
+        waveshapers[340] = -0.404052734375;
+        waveshapers[341] = -0.398834228515625;
+        waveshapers[342] = -0.393585205078125;
+        waveshapers[343] = -0.3883056640625;
+        waveshapers[344] = -0.382965087890625;
+        waveshapers[345] = -0.37762451171875;
+        waveshapers[346] = -0.37225341796875;
+        waveshapers[347] = -0.3668212890625;
+        waveshapers[348] = -0.361358642578125;
+        waveshapers[349] = -0.355865478515625;
+        waveshapers[350] = -0.350311279296875;
+        waveshapers[351] = -0.344696044921875;
+        waveshapers[352] = -0.33905029296875;
+        waveshapers[353] = -0.33331298828125;
+        waveshapers[354] = -0.327545166015625;
+        waveshapers[355] = -0.32171630859375;
+        waveshapers[356] = -0.3157958984375;
+        waveshapers[357] = -0.309844970703125;
+        waveshapers[358] = -0.30377197265625;
+        waveshapers[359] = -0.297637939453125;
+        waveshapers[360] = -0.291412353515625;
+        waveshapers[361] = -0.28509521484375;
+        waveshapers[362] = -0.278656005859375;
+        waveshapers[363] = -0.272125244140625;
+        waveshapers[364] = -0.265472412109375;
+        waveshapers[365] = -0.258697509765625;
+        waveshapers[366] = -0.25177001953125;
+        waveshapers[367] = -0.244720458984375;
+        waveshapers[368] = -0.237457275390625;
+        waveshapers[369] = -0.23004150390625;
+        waveshapers[370] = -0.222412109375;
+        waveshapers[371] = -0.214569091796875;
+        waveshapers[372] = -0.20648193359375;
+        waveshapers[373] = -0.198089599609375;
+        waveshapers[374] = -0.18939208984375;
+        waveshapers[375] = -0.180328369140625;
+        waveshapers[376] = -0.17083740234375;
+        waveshapers[377] = -0.160858154296875;
+        waveshapers[378] = -0.1502685546875;
+        waveshapers[379] = -0.138916015625;
+        waveshapers[380] = -0.12664794921875;
+        waveshapers[381] = -0.113128662109375;
+        waveshapers[382] = -0.09783935546875;
+        waveshapers[383] = -0.07977294921875;
+        waveshapers[384] = -0.05633544921875;
+        waveshapers[385] = 0.0;
+        waveshapers[386] = 0.05633544921875;
+        waveshapers[387] = 0.07977294921875;
+        waveshapers[388] = 0.09783935546875;
+        waveshapers[389] = 0.113128662109375;
+        waveshapers[390] = 0.12664794921875;
+        waveshapers[391] = 0.138916015625;
+        waveshapers[392] = 0.1502685546875;
+        waveshapers[393] = 0.160858154296875;
+        waveshapers[394] = 0.17083740234375;
+        waveshapers[395] = 0.180328369140625;
+        waveshapers[396] = 0.18939208984375;
+        waveshapers[397] = 0.198089599609375;
+        waveshapers[398] = 0.20648193359375;
+        waveshapers[399] = 0.214569091796875;
+        waveshapers[400] = 0.222412109375;
+        waveshapers[401] = 0.23004150390625;
+        waveshapers[402] = 0.237457275390625;
+        waveshapers[403] = 0.244720458984375;
+        waveshapers[404] = 0.25177001953125;
+        waveshapers[405] = 0.258697509765625;
+        waveshapers[406] = 0.265472412109375;
+        waveshapers[407] = 0.272125244140625;
+        waveshapers[408] = 0.278656005859375;
+        waveshapers[409] = 0.28509521484375;
+        waveshapers[410] = 0.291412353515625;
+        waveshapers[411] = 0.297637939453125;
+        waveshapers[412] = 0.30377197265625;
+        waveshapers[413] = 0.309844970703125;
+        waveshapers[414] = 0.3157958984375;
+        waveshapers[415] = 0.32171630859375;
+        waveshapers[416] = 0.327545166015625;
+        waveshapers[417] = 0.33331298828125;
+        waveshapers[418] = 0.33905029296875;
+        waveshapers[419] = 0.344696044921875;
+        waveshapers[420] = 0.350311279296875;
+        waveshapers[421] = 0.355865478515625;
+        waveshapers[422] = 0.361358642578125;
+        waveshapers[423] = 0.3668212890625;
+        waveshapers[424] = 0.37225341796875;
+        waveshapers[425] = 0.37762451171875;
+        waveshapers[426] = 0.382965087890625;
+        waveshapers[427] = 0.3883056640625;
+        waveshapers[428] = 0.393585205078125;
+        waveshapers[429] = 0.398834228515625;
+        waveshapers[430] = 0.404052734375;
+        waveshapers[431] = 0.40924072265625;
+        waveshapers[432] = 0.414398193359375;
+        waveshapers[433] = 0.4195556640625;
+        waveshapers[434] = 0.4246826171875;
+        waveshapers[435] = 0.429779052734375;
+        waveshapers[436] = 0.43487548828125;
+        waveshapers[437] = 0.43994140625;
+        waveshapers[438] = 0.44500732421875;
+        waveshapers[439] = 0.450042724609375;
+        waveshapers[440] = 0.455078125;
+        waveshapers[441] = 0.4600830078125;
+        waveshapers[442] = 0.465087890625;
+        waveshapers[443] = 0.4700927734375;
+        waveshapers[444] = 0.47509765625;
+        waveshapers[445] = 0.480072021484375;
+        waveshapers[446] = 0.48504638671875;
+        waveshapers[447] = 0.49005126953125;
+        waveshapers[448] = 0.495025634765625;
+        waveshapers[449] = 0.5;
+        waveshapers[450] = 0.50494384765625;
+        waveshapers[451] = 0.509918212890625;
+        waveshapers[452] = 0.514923095703125;
+        waveshapers[453] = 0.5198974609375;
+        waveshapers[454] = 0.524871826171875;
+        waveshapers[455] = 0.529876708984375;
+        waveshapers[456] = 0.534881591796875;
+        waveshapers[457] = 0.539886474609375;
+        waveshapers[458] = 0.544891357421875;
+        waveshapers[459] = 0.5499267578125;
+        waveshapers[460] = 0.554962158203125;
+        waveshapers[461] = 0.560028076171875;
+        waveshapers[462] = 0.565093994140625;
+        waveshapers[463] = 0.5701904296875;
+        waveshapers[464] = 0.575286865234375;
+        waveshapers[465] = 0.580413818359375;
+        waveshapers[466] = 0.5855712890625;
+        waveshapers[467] = 0.590728759765625;
+        waveshapers[468] = 0.595916748046875;
+        waveshapers[469] = 0.60113525390625;
+        waveshapers[470] = 0.60638427734375;
+        waveshapers[471] = 0.611663818359375;
+        waveshapers[472] = 0.61700439453125;
+        waveshapers[473] = 0.622344970703125;
+        waveshapers[474] = 0.627716064453125;
+        waveshapers[475] = 0.633148193359375;
+        waveshapers[476] = 0.63861083984375;
+        waveshapers[477] = 0.64410400390625;
+        waveshapers[478] = 0.649658203125;
+        waveshapers[479] = 0.6552734375;
+        waveshapers[480] = 0.660919189453125;
+        waveshapers[481] = 0.666656494140625;
+        waveshapers[482] = 0.67242431640625;
+        waveshapers[483] = 0.678253173828125;
+        waveshapers[484] = 0.684173583984375;
+        waveshapers[485] = 0.69012451171875;
+        waveshapers[486] = 0.696197509765625;
+        waveshapers[487] = 0.70233154296875;
+        waveshapers[488] = 0.70855712890625;
+        waveshapers[489] = 0.714874267578125;
+        waveshapers[490] = 0.7213134765625;
+        waveshapers[491] = 0.72784423828125;
+        waveshapers[492] = 0.7344970703125;
+        waveshapers[493] = 0.74127197265625;
+        waveshapers[494] = 0.748199462890625;
+        waveshapers[495] = 0.7552490234375;
+        waveshapers[496] = 0.76251220703125;
+        waveshapers[497] = 0.769927978515625;
+        waveshapers[498] = 0.777557373046875;
+        waveshapers[499] = 0.785400390625;
+        waveshapers[500] = 0.793487548828125;
+        waveshapers[501] = 0.8018798828125;
+        waveshapers[502] = 0.810577392578125;
+        waveshapers[503] = 0.81964111328125;
+        waveshapers[504] = 0.829132080078125;
+        waveshapers[505] = 0.839111328125;
+        waveshapers[506] = 0.849700927734375;
+        waveshapers[507] = 0.861053466796875;
+        waveshapers[508] = 0.873321533203125;
+        waveshapers[509] = 0.8868408203125;
+        waveshapers[510] = 0.902130126953125;
+        waveshapers[511] = 0.920196533203125;
+        waveshapers[512] = 0.943634033203125;
+        waveshapers[513] = 0.999969482421875;
+        waveshapers[514] = -0.999969482421875;
+        waveshapers[515] = -0.992156982421875;
+        waveshapers[516] = -0.984344482421875;
+        waveshapers[517] = -0.976531982421875;
+        waveshapers[518] = -0.968719482421875;
+        waveshapers[519] = -0.960906982421875;
+        waveshapers[520] = -0.953094482421875;
+        waveshapers[521] = -0.945281982421875;
+        waveshapers[522] = -0.937469482421875;
+        waveshapers[523] = -0.929656982421875;
+        waveshapers[524] = -0.921844482421875;
+        waveshapers[525] = -0.914031982421875;
+        waveshapers[526] = -0.906219482421875;
+        waveshapers[527] = -0.898406982421875;
+        waveshapers[528] = -0.890594482421875;
+        waveshapers[529] = -0.882781982421875;
+        waveshapers[530] = -0.874969482421875;
+        waveshapers[531] = -0.867156982421875;
+        waveshapers[532] = -0.859344482421875;
+        waveshapers[533] = -0.851531982421875;
+        waveshapers[534] = -0.843719482421875;
+        waveshapers[535] = -0.835906982421875;
+        waveshapers[536] = -0.828094482421875;
+        waveshapers[537] = -0.820281982421875;
+        waveshapers[538] = -0.812469482421875;
+        waveshapers[539] = -0.804656982421875;
+        waveshapers[540] = -0.796844482421875;
+        waveshapers[541] = -0.789031982421875;
+        waveshapers[542] = -0.781219482421875;
+        waveshapers[543] = -0.773406982421875;
+        waveshapers[544] = -0.765594482421875;
+        waveshapers[545] = -0.757781982421875;
+        waveshapers[546] = -0.749969482421875;
+        waveshapers[547] = -0.742156982421875;
+        waveshapers[548] = -0.734344482421875;
+        waveshapers[549] = -0.726531982421875;
+        waveshapers[550] = -0.718719482421875;
+        waveshapers[551] = -0.710906982421875;
+        waveshapers[552] = -0.703094482421875;
+        waveshapers[553] = -0.695281982421875;
+        waveshapers[554] = -0.687469482421875;
+        waveshapers[555] = -0.679656982421875;
+        waveshapers[556] = -0.671844482421875;
+        waveshapers[557] = -0.664031982421875;
+        waveshapers[558] = -0.656219482421875;
+        waveshapers[559] = -0.648406982421875;
+        waveshapers[560] = -0.640594482421875;
+        waveshapers[561] = -0.632781982421875;
+        waveshapers[562] = -0.624969482421875;
+        waveshapers[563] = -0.617156982421875;
+        waveshapers[564] = -0.609344482421875;
+        waveshapers[565] = -0.601531982421875;
+        waveshapers[566] = -0.593719482421875;
+        waveshapers[567] = -0.585906982421875;
+        waveshapers[568] = -0.578094482421875;
+        waveshapers[569] = -0.570281982421875;
+        waveshapers[570] = -0.562469482421875;
+        waveshapers[571] = -0.554656982421875;
+        waveshapers[572] = -0.546844482421875;
+        waveshapers[573] = -0.539031982421875;
+        waveshapers[574] = -0.531219482421875;
+        waveshapers[575] = -0.523406982421875;
+        waveshapers[576] = -0.515594482421875;
+        waveshapers[577] = -0.507781982421875;
+        waveshapers[578] = -0.5;
+        waveshapers[579] = -0.4921875;
+        waveshapers[580] = -0.484375;
+        waveshapers[581] = -0.4765625;
+        waveshapers[582] = -0.46875;
+        waveshapers[583] = -0.4609375;
+        waveshapers[584] = -0.453125;
+        waveshapers[585] = -0.4453125;
+        waveshapers[586] = -0.4375;
+        waveshapers[587] = -0.4296875;
+        waveshapers[588] = -0.421875;
+        waveshapers[589] = -0.4140625;
+        waveshapers[590] = -0.40625;
+        waveshapers[591] = -0.3984375;
+        waveshapers[592] = -0.390625;
+        waveshapers[593] = -0.3828125;
+        waveshapers[594] = -0.375;
+        waveshapers[595] = -0.3671875;
+        waveshapers[596] = -0.359375;
+        waveshapers[597] = -0.3515625;
+        waveshapers[598] = -0.34375;
+        waveshapers[599] = -0.3359375;
+        waveshapers[600] = -0.328125;
+        waveshapers[601] = -0.3203125;
+        waveshapers[602] = -0.3125;
+        waveshapers[603] = -0.3046875;
+        waveshapers[604] = -0.296875;
+        waveshapers[605] = -0.2890625;
+        waveshapers[606] = -0.28125;
+        waveshapers[607] = -0.2734375;
+        waveshapers[608] = -0.265625;
+        waveshapers[609] = -0.2578125;
+        waveshapers[610] = -0.25;
+        waveshapers[611] = -0.2421875;
+        waveshapers[612] = -0.234375;
+        waveshapers[613] = -0.2265625;
+        waveshapers[614] = -0.21875;
+        waveshapers[615] = -0.2109375;
+        waveshapers[616] = -0.203125;
+        waveshapers[617] = -0.1953125;
+        waveshapers[618] = -0.1875;
+        waveshapers[619] = -0.1796875;
+        waveshapers[620] = -0.171875;
+        waveshapers[621] = -0.1640625;
+        waveshapers[622] = -0.15625;
+        waveshapers[623] = -0.1484375;
+        waveshapers[624] = -0.140625;
+        waveshapers[625] = -0.1328125;
+        waveshapers[626] = -0.125;
+        waveshapers[627] = -0.1171875;
+        waveshapers[628] = -0.109375;
+        waveshapers[629] = -0.1015625;
+        waveshapers[630] = -0.09375;
+        waveshapers[631] = -0.0859375;
+        waveshapers[632] = -0.078125;
+        waveshapers[633] = -0.0703125;
+        waveshapers[634] = -0.0625;
+        waveshapers[635] = -0.0546875;
+        waveshapers[636] = -0.046875;
+        waveshapers[637] = -0.0390625;
+        waveshapers[638] = -0.03125;
+        waveshapers[639] = -0.0234375;
+        waveshapers[640] = -0.015625;
+        waveshapers[641] = -0.0078125;
+        waveshapers[642] = 0.0;
+        waveshapers[643] = 0.0078125;
+        waveshapers[644] = 0.015625;
+        waveshapers[645] = 0.0234375;
+        waveshapers[646] = 0.03125;
+        waveshapers[647] = 0.0390625;
+        waveshapers[648] = 0.046875;
+        waveshapers[649] = 0.0546875;
+        waveshapers[650] = 0.0625;
+        waveshapers[651] = 0.0703125;
+        waveshapers[652] = 0.078125;
+        waveshapers[653] = 0.0859375;
+        waveshapers[654] = 0.09375;
+        waveshapers[655] = 0.1015625;
+        waveshapers[656] = 0.109375;
+        waveshapers[657] = 0.1171875;
+        waveshapers[658] = 0.125;
+        waveshapers[659] = 0.1328125;
+        waveshapers[660] = 0.140625;
+        waveshapers[661] = 0.1484375;
+        waveshapers[662] = 0.15625;
+        waveshapers[663] = 0.1640625;
+        waveshapers[664] = 0.171875;
+        waveshapers[665] = 0.1796875;
+        waveshapers[666] = 0.1875;
+        waveshapers[667] = 0.1953125;
+        waveshapers[668] = 0.203125;
+        waveshapers[669] = 0.2109375;
+        waveshapers[670] = 0.21875;
+        waveshapers[671] = 0.2265625;
+        waveshapers[672] = 0.234375;
+        waveshapers[673] = 0.2421875;
+        waveshapers[674] = 0.25;
+        waveshapers[675] = 0.2578125;
+        waveshapers[676] = 0.265625;
+        waveshapers[677] = 0.2734375;
+        waveshapers[678] = 0.28125;
+        waveshapers[679] = 0.2890625;
+        waveshapers[680] = 0.296875;
+        waveshapers[681] = 0.3046875;
+        waveshapers[682] = 0.3125;
+        waveshapers[683] = 0.3203125;
+        waveshapers[684] = 0.328125;
+        waveshapers[685] = 0.3359375;
+        waveshapers[686] = 0.34375;
+        waveshapers[687] = 0.3515625;
+        waveshapers[688] = 0.359375;
+        waveshapers[689] = 0.3671875;
+        waveshapers[690] = 0.375;
+        waveshapers[691] = 0.3828125;
+        waveshapers[692] = 0.390625;
+        waveshapers[693] = 0.3984375;
+        waveshapers[694] = 0.40625;
+        waveshapers[695] = 0.4140625;
+        waveshapers[696] = 0.421875;
+        waveshapers[697] = 0.4296875;
+        waveshapers[698] = 0.4375;
+        waveshapers[699] = 0.4453125;
+        waveshapers[700] = 0.453125;
+        waveshapers[701] = 0.4609375;
+        waveshapers[702] = 0.46875;
+        waveshapers[703] = 0.4765625;
+        waveshapers[704] = 0.484375;
+        waveshapers[705] = 0.4921875;
+        waveshapers[706] = 0.5;
+        waveshapers[707] = 0.507781982421875;
+        waveshapers[708] = 0.515594482421875;
+        waveshapers[709] = 0.523406982421875;
+        waveshapers[710] = 0.531219482421875;
+        waveshapers[711] = 0.539031982421875;
+        waveshapers[712] = 0.546844482421875;
+        waveshapers[713] = 0.554656982421875;
+        waveshapers[714] = 0.562469482421875;
+        waveshapers[715] = 0.570281982421875;
+        waveshapers[716] = 0.578094482421875;
+        waveshapers[717] = 0.585906982421875;
+        waveshapers[718] = 0.593719482421875;
+        waveshapers[719] = 0.601531982421875;
+        waveshapers[720] = 0.609344482421875;
+        waveshapers[721] = 0.617156982421875;
+        waveshapers[722] = 0.624969482421875;
+        waveshapers[723] = 0.632781982421875;
+        waveshapers[724] = 0.640594482421875;
+        waveshapers[725] = 0.648406982421875;
+        waveshapers[726] = 0.656219482421875;
+        waveshapers[727] = 0.664031982421875;
+        waveshapers[728] = 0.671844482421875;
+        waveshapers[729] = 0.679656982421875;
+        waveshapers[730] = 0.687469482421875;
+        waveshapers[731] = 0.695281982421875;
+        waveshapers[732] = 0.703094482421875;
+        waveshapers[733] = 0.710906982421875;
+        waveshapers[734] = 0.718719482421875;
+        waveshapers[735] = 0.726531982421875;
+        waveshapers[736] = 0.734344482421875;
+        waveshapers[737] = 0.742156982421875;
+        waveshapers[738] = 0.749969482421875;
+        waveshapers[739] = 0.757781982421875;
+        waveshapers[740] = 0.765594482421875;
+        waveshapers[741] = 0.773406982421875;
+        waveshapers[742] = 0.781219482421875;
+        waveshapers[743] = 0.789031982421875;
+        waveshapers[744] = 0.796844482421875;
+        waveshapers[745] = 0.804656982421875;
+        waveshapers[746] = 0.812469482421875;
+        waveshapers[747] = 0.820281982421875;
+        waveshapers[748] = 0.828094482421875;
+        waveshapers[749] = 0.835906982421875;
+        waveshapers[750] = 0.843719482421875;
+        waveshapers[751] = 0.851531982421875;
+        waveshapers[752] = 0.859344482421875;
+        waveshapers[753] = 0.867156982421875;
+        waveshapers[754] = 0.874969482421875;
+        waveshapers[755] = 0.882781982421875;
+        waveshapers[756] = 0.890594482421875;
+        waveshapers[757] = 0.898406982421875;
+        waveshapers[758] = 0.906219482421875;
+        waveshapers[759] = 0.914031982421875;
+        waveshapers[760] = 0.921844482421875;
+        waveshapers[761] = 0.929656982421875;
+        waveshapers[762] = 0.937469482421875;
+        waveshapers[763] = 0.945281982421875;
+        waveshapers[764] = 0.953094482421875;
+        waveshapers[765] = 0.960906982421875;
+        waveshapers[766] = 0.968719482421875;
+        waveshapers[767] = 0.976531982421875;
+        waveshapers[768] = 0.984344482421875;
+        waveshapers[769] = 0.992156982421875;
+        waveshapers[770] = 0.999969482421875;
+        waveshapers[771] = 0.0;
+        waveshapers[772] = -0.0010986328125;
+        waveshapers[773] = -0.00457763671875;
+        waveshapers[774] = -0.0106201171875;
+        waveshapers[775] = -0.0194091796875;
+        waveshapers[776] = -0.031036376953125;
+        waveshapers[777] = -0.045654296875;
+        waveshapers[778] = -0.06329345703125;
+        waveshapers[779] = -0.083984375;
+        waveshapers[780] = -0.107666015625;
+        waveshapers[781] = -0.134307861328125;
+        waveshapers[782] = -0.16375732421875;
+        waveshapers[783] = -0.195831298828125;
+        waveshapers[784] = -0.2303466796875;
+        waveshapers[785] = -0.26702880859375;
+        waveshapers[786] = -0.305572509765625;
+        waveshapers[787] = -0.345672607421875;
+        waveshapers[788] = -0.386932373046875;
+        waveshapers[789] = -0.428955078125;
+        waveshapers[790] = -0.4713134765625;
+        waveshapers[791] = -0.513580322265625;
+        waveshapers[792] = -0.555328369140625;
+        waveshapers[793] = -0.59600830078125;
+        waveshapers[794] = -0.63525390625;
+        waveshapers[795] = -0.672576904296875;
+        waveshapers[796] = -0.707550048828125;
+        waveshapers[797] = -0.739715576171875;
+        waveshapers[798] = -0.76873779296875;
+        waveshapers[799] = -0.794219970703125;
+        waveshapers[800] = -0.815826416015625;
+        waveshapers[801] = -0.83331298828125;
+        waveshapers[802] = -0.846435546875;
+        waveshapers[803] = -0.85504150390625;
+        waveshapers[804] = -0.86102294921875;
+        waveshapers[805] = -0.866424560546875;
+        waveshapers[806] = -0.87127685546875;
+        waveshapers[807] = -0.87554931640625;
+        waveshapers[808] = -0.87921142578125;
+        waveshapers[809] = -0.88232421875;
+        waveshapers[810] = -0.88482666015625;
+        waveshapers[811] = -0.88671875;
+        waveshapers[812] = -0.888031005859375;
+        waveshapers[813] = -0.88873291015625;
+        waveshapers[814] = -0.888824462890625;
+        waveshapers[815] = -0.888336181640625;
+        waveshapers[816] = -0.887237548828125;
+        waveshapers[817] = -0.885528564453125;
+        waveshapers[818] = -0.883209228515625;
+        waveshapers[819] = -0.88031005859375;
+        waveshapers[820] = -0.8768310546875;
+        waveshapers[821] = -0.872772216796875;
+        waveshapers[822] = -0.86810302734375;
+        waveshapers[823] = -0.862884521484375;
+        waveshapers[824] = -0.857086181640625;
+        waveshapers[825] = -0.850738525390625;
+        waveshapers[826] = -0.843841552734375;
+        waveshapers[827] = -0.836395263671875;
+        waveshapers[828] = -0.828399658203125;
+        waveshapers[829] = -0.819915771484375;
+        waveshapers[830] = -0.8109130859375;
+        waveshapers[831] = -0.8013916015625;
+        waveshapers[832] = -0.791412353515625;
+        waveshapers[833] = -0.78094482421875;
+        waveshapers[834] = -0.770050048828125;
+        waveshapers[835] = -0.758697509765625;
+        waveshapers[836] = -0.746917724609375;
+        waveshapers[837] = -0.734710693359375;
+        waveshapers[838] = -0.722137451171875;
+        waveshapers[839] = -0.70916748046875;
+        waveshapers[840] = -0.69586181640625;
+        waveshapers[841] = -0.68218994140625;
+        waveshapers[842] = -0.668212890625;
+        waveshapers[843] = -0.6539306640625;
+        waveshapers[844] = -0.639373779296875;
+        waveshapers[845] = -0.624542236328125;
+        waveshapers[846] = -0.609466552734375;
+        waveshapers[847] = -0.594146728515625;
+        waveshapers[848] = -0.578643798828125;
+        waveshapers[849] = -0.562957763671875;
+        waveshapers[850] = -0.547119140625;
+        waveshapers[851] = -0.5311279296875;
+        waveshapers[852] = -0.515045166015625;
+        waveshapers[853] = -0.49884033203125;
+        waveshapers[854] = -0.482574462890625;
+        waveshapers[855] = -0.46624755859375;
+        waveshapers[856] = -0.44989013671875;
+        waveshapers[857] = -0.43353271484375;
+        waveshapers[858] = -0.41717529296875;
+        waveshapers[859] = -0.40087890625;
+        waveshapers[860] = -0.384613037109375;
+        waveshapers[861] = -0.368438720703125;
+        waveshapers[862] = -0.352386474609375;
+        waveshapers[863] = -0.336456298828125;
+        waveshapers[864] = -0.320648193359375;
+        waveshapers[865] = -0.305023193359375;
+        waveshapers[866] = -0.289581298828125;
+        waveshapers[867] = -0.27435302734375;
+        waveshapers[868] = -0.259368896484375;
+        waveshapers[869] = -0.244598388671875;
+        waveshapers[870] = -0.230133056640625;
+        waveshapers[871] = -0.2159423828125;
+        waveshapers[872] = -0.202056884765625;
+        waveshapers[873] = -0.18853759765625;
+        waveshapers[874] = -0.175323486328125;
+        waveshapers[875] = -0.1624755859375;
+        waveshapers[876] = -0.1500244140625;
+        waveshapers[877] = -0.137969970703125;
+        waveshapers[878] = -0.1263427734375;
+        waveshapers[879] = -0.115142822265625;
+        waveshapers[880] = -0.1043701171875;
+        waveshapers[881] = -0.09405517578125;
+        waveshapers[882] = -0.084228515625;
+        waveshapers[883] = -0.07489013671875;
+        waveshapers[884] = -0.066070556640625;
+        waveshapers[885] = -0.0577392578125;
+        waveshapers[886] = -0.0499267578125;
+        waveshapers[887] = -0.04266357421875;
+        waveshapers[888] = -0.03594970703125;
+        waveshapers[889] = -0.02978515625;
+        waveshapers[890] = -0.024169921875;
+        waveshapers[891] = -0.019134521484375;
+        waveshapers[892] = -0.014678955078125;
+        waveshapers[893] = -0.01080322265625;
+        waveshapers[894] = -0.00750732421875;
+        waveshapers[895] = -0.00482177734375;
+        waveshapers[896] = -0.002716064453125;
+        waveshapers[897] = -0.001190185546875;
+        waveshapers[898] = -0.00030517578125;
+        waveshapers[899] = 0.0;
+        waveshapers[900] = 0.00030517578125;
+        waveshapers[901] = 0.001190185546875;
+        waveshapers[902] = 0.002716064453125;
+        waveshapers[903] = 0.00482177734375;
+        waveshapers[904] = 0.00750732421875;
+        waveshapers[905] = 0.01080322265625;
+        waveshapers[906] = 0.014678955078125;
+        waveshapers[907] = 0.019134521484375;
+        waveshapers[908] = 0.024169921875;
+        waveshapers[909] = 0.02978515625;
+        waveshapers[910] = 0.03594970703125;
+        waveshapers[911] = 0.04266357421875;
+        waveshapers[912] = 0.0499267578125;
+        waveshapers[913] = 0.0577392578125;
+        waveshapers[914] = 0.066070556640625;
+        waveshapers[915] = 0.07489013671875;
+        waveshapers[916] = 0.084228515625;
+        waveshapers[917] = 0.09405517578125;
+        waveshapers[918] = 0.1043701171875;
+        waveshapers[919] = 0.115142822265625;
+        waveshapers[920] = 0.1263427734375;
+        waveshapers[921] = 0.137969970703125;
+        waveshapers[922] = 0.1500244140625;
+        waveshapers[923] = 0.1624755859375;
+        waveshapers[924] = 0.175323486328125;
+        waveshapers[925] = 0.18853759765625;
+        waveshapers[926] = 0.202056884765625;
+        waveshapers[927] = 0.2159423828125;
+        waveshapers[928] = 0.230133056640625;
+        waveshapers[929] = 0.244598388671875;
+        waveshapers[930] = 0.259368896484375;
+        waveshapers[931] = 0.27435302734375;
+        waveshapers[932] = 0.289581298828125;
+        waveshapers[933] = 0.305023193359375;
+        waveshapers[934] = 0.320648193359375;
+        waveshapers[935] = 0.336456298828125;
+        waveshapers[936] = 0.352386474609375;
+        waveshapers[937] = 0.368438720703125;
+        waveshapers[938] = 0.384613037109375;
+        waveshapers[939] = 0.40087890625;
+        waveshapers[940] = 0.41717529296875;
+        waveshapers[941] = 0.43353271484375;
+        waveshapers[942] = 0.44989013671875;
+        waveshapers[943] = 0.46624755859375;
+        waveshapers[944] = 0.482574462890625;
+        waveshapers[945] = 0.49884033203125;
+        waveshapers[946] = 0.515045166015625;
+        waveshapers[947] = 0.5311279296875;
+        waveshapers[948] = 0.547119140625;
+        waveshapers[949] = 0.562957763671875;
+        waveshapers[950] = 0.578643798828125;
+        waveshapers[951] = 0.594146728515625;
+        waveshapers[952] = 0.609466552734375;
+        waveshapers[953] = 0.624542236328125;
+        waveshapers[954] = 0.639373779296875;
+        waveshapers[955] = 0.6539306640625;
+        waveshapers[956] = 0.668212890625;
+        waveshapers[957] = 0.68218994140625;
+        waveshapers[958] = 0.69586181640625;
+        waveshapers[959] = 0.70916748046875;
+        waveshapers[960] = 0.722137451171875;
+        waveshapers[961] = 0.734710693359375;
+        waveshapers[962] = 0.746917724609375;
+        waveshapers[963] = 0.758697509765625;
+        waveshapers[964] = 0.770050048828125;
+        waveshapers[965] = 0.78094482421875;
+        waveshapers[966] = 0.791412353515625;
+        waveshapers[967] = 0.8013916015625;
+        waveshapers[968] = 0.8109130859375;
+        waveshapers[969] = 0.819915771484375;
+        waveshapers[970] = 0.828399658203125;
+        waveshapers[971] = 0.836395263671875;
+        waveshapers[972] = 0.843841552734375;
+        waveshapers[973] = 0.850738525390625;
+        waveshapers[974] = 0.857086181640625;
+        waveshapers[975] = 0.862884521484375;
+        waveshapers[976] = 0.86810302734375;
+        waveshapers[977] = 0.872772216796875;
+        waveshapers[978] = 0.8768310546875;
+        waveshapers[979] = 0.88031005859375;
+        waveshapers[980] = 0.883209228515625;
+        waveshapers[981] = 0.885528564453125;
+        waveshapers[982] = 0.887237548828125;
+        waveshapers[983] = 0.888336181640625;
+        waveshapers[984] = 0.888824462890625;
+        waveshapers[985] = 0.88873291015625;
+        waveshapers[986] = 0.888031005859375;
+        waveshapers[987] = 0.88671875;
+        waveshapers[988] = 0.88482666015625;
+        waveshapers[989] = 0.88232421875;
+        waveshapers[990] = 0.87921142578125;
+        waveshapers[991] = 0.87554931640625;
+        waveshapers[992] = 0.87127685546875;
+        waveshapers[993] = 0.866424560546875;
+        waveshapers[994] = 0.86102294921875;
+        waveshapers[995] = 0.85504150390625;
+        waveshapers[996] = 0.846435546875;
+        waveshapers[997] = 0.83331298828125;
+        waveshapers[998] = 0.815826416015625;
+        waveshapers[999] = 0.794219970703125;
+        waveshapers[1000] = 0.76873779296875;
+        waveshapers[1001] = 0.739715576171875;
+        waveshapers[1002] = 0.707550048828125;
+        waveshapers[1003] = 0.672576904296875;
+        waveshapers[1004] = 0.63525390625;
+        waveshapers[1005] = 0.59600830078125;
+        waveshapers[1006] = 0.555328369140625;
+        waveshapers[1007] = 0.513580322265625;
+        waveshapers[1008] = 0.4713134765625;
+        waveshapers[1009] = 0.428955078125;
+        waveshapers[1010] = 0.386932373046875;
+        waveshapers[1011] = 0.345672607421875;
+        waveshapers[1012] = 0.305572509765625;
+        waveshapers[1013] = 0.26702880859375;
+        waveshapers[1014] = 0.2303466796875;
+        waveshapers[1015] = 0.195831298828125;
+        waveshapers[1016] = 0.16375732421875;
+        waveshapers[1017] = 0.134307861328125;
+        waveshapers[1018] = 0.107666015625;
+        waveshapers[1019] = 0.083984375;
+        waveshapers[1020] = 0.06329345703125;
+        waveshapers[1021] = 0.045654296875;
+        waveshapers[1022] = 0.031036376953125;
+        waveshapers[1023] = 0.0194091796875;
+        waveshapers[1024] = 0.0106201171875;
+        waveshapers[1025] = 0.00457763671875;
+        waveshapers[1026] = 0.0010986328125;
+        waveshapers[1027] = 0.0;
+        waveshapers[1028] = 0.999969482421875;
+        waveshapers[1029] = 0.999298095703125;
+        waveshapers[1030] = 0.99725341796875;
+        waveshapers[1031] = 0.993865966796875;
+        waveshapers[1032] = 0.9891357421875;
+        waveshapers[1033] = 0.983062744140625;
+        waveshapers[1034] = 0.975677490234375;
+        waveshapers[1035] = 0.966949462890625;
+        waveshapers[1036] = 0.9569091796875;
+        waveshapers[1037] = 0.945587158203125;
+        waveshapers[1038] = 0.932952880859375;
+        waveshapers[1039] = 0.919097900390625;
+        waveshapers[1040] = 0.903961181640625;
+        waveshapers[1041] = 0.887603759765625;
+        waveshapers[1042] = 0.87005615234375;
+        waveshapers[1043] = 0.851318359375;
+        waveshapers[1044] = 0.831451416015625;
+        waveshapers[1045] = 0.8104248046875;
+        waveshapers[1046] = 0.788330078125;
+        waveshapers[1047] = 0.76513671875;
+        waveshapers[1048] = 0.740936279296875;
+        waveshapers[1049] = 0.7156982421875;
+        waveshapers[1050] = 0.68951416015625;
+        waveshapers[1051] = 0.662384033203125;
+        waveshapers[1052] = 0.634368896484375;
+        waveshapers[1053] = 0.605499267578125;
+        waveshapers[1054] = 0.5758056640625;
+        waveshapers[1055] = 0.545318603515625;
+        waveshapers[1056] = 0.51409912109375;
+        waveshapers[1057] = 0.482177734375;
+        waveshapers[1058] = 0.4495849609375;
+        waveshapers[1059] = 0.416412353515625;
+        waveshapers[1060] = 0.382659912109375;
+        waveshapers[1061] = 0.348419189453125;
+        waveshapers[1062] = 0.31365966796875;
+        waveshapers[1063] = 0.27850341796875;
+        waveshapers[1064] = 0.24298095703125;
+        waveshapers[1065] = 0.20709228515625;
+        waveshapers[1066] = 0.17095947265625;
+        waveshapers[1067] = 0.13458251953125;
+        waveshapers[1068] = 0.0980224609375;
+        waveshapers[1069] = 0.061309814453125;
+        waveshapers[1070] = 0.0245361328125;
+        waveshapers[1071] = -0.01226806640625;
+        waveshapers[1072] = -0.049072265625;
+        waveshapers[1073] = -0.085784912109375;
+        waveshapers[1074] = -0.122406005859375;
+        waveshapers[1075] = -0.158843994140625;
+        waveshapers[1076] = -0.195098876953125;
+        waveshapers[1077] = -0.231048583984375;
+        waveshapers[1078] = -0.266693115234375;
+        waveshapers[1079] = -0.302001953125;
+        waveshapers[1080] = -0.336883544921875;
+        waveshapers[1081] = -0.371307373046875;
+        waveshapers[1082] = -0.405242919921875;
+        waveshapers[1083] = -0.4385986328125;
+        waveshapers[1084] = -0.47137451171875;
+        waveshapers[1085] = -0.503509521484375;
+        waveshapers[1086] = -0.53497314453125;
+        waveshapers[1087] = -0.565704345703125;
+        waveshapers[1088] = -0.595672607421875;
+        waveshapers[1089] = -0.624847412109375;
+        waveshapers[1090] = -0.653167724609375;
+        waveshapers[1091] = -0.680572509765625;
+        waveshapers[1092] = -0.70709228515625;
+        waveshapers[1093] = -0.732635498046875;
+        waveshapers[1094] = -0.757171630859375;
+        waveshapers[1095] = -0.78070068359375;
+        waveshapers[1096] = -0.803192138671875;
+        waveshapers[1097] = -0.824554443359375;
+        waveshapers[1098] = -0.844818115234375;
+        waveshapers[1099] = -0.86395263671875;
+        waveshapers[1100] = -0.88189697265625;
+        waveshapers[1101] = -0.898651123046875;
+        waveshapers[1102] = -0.9141845703125;
+        waveshapers[1103] = -0.928466796875;
+        waveshapers[1104] = -0.9415283203125;
+        waveshapers[1105] = -0.953277587890625;
+        waveshapers[1106] = -0.9637451171875;
+        waveshapers[1107] = -0.972900390625;
+        waveshapers[1108] = -0.980743408203125;
+        waveshapers[1109] = -0.987274169921875;
+        waveshapers[1110] = -0.992462158203125;
+        waveshapers[1111] = -0.99627685546875;
+        waveshapers[1112] = -0.998779296875;
+        waveshapers[1113] = -0.999908447265625;
+        waveshapers[1114] = -0.999664306640625;
+        waveshapers[1115] = -0.998077392578125;
+        waveshapers[1116] = -0.995147705078125;
+        waveshapers[1117] = -0.990875244140625;
+        waveshapers[1118] = -0.985260009765625;
+        waveshapers[1119] = -0.978302001953125;
+        waveshapers[1120] = -0.970001220703125;
+        waveshapers[1121] = -0.96038818359375;
+        waveshapers[1122] = -0.949493408203125;
+        waveshapers[1123] = -0.93731689453125;
+        waveshapers[1124] = -0.923858642578125;
+        waveshapers[1125] = -0.909149169921875;
+        waveshapers[1126] = -0.8931884765625;
+        waveshapers[1127] = -0.87603759765625;
+        waveshapers[1128] = -0.857696533203125;
+        waveshapers[1129] = -0.83819580078125;
+        waveshapers[1130] = -0.81756591796875;
+        waveshapers[1131] = -0.795806884765625;
+        waveshapers[1132] = -0.772979736328125;
+        waveshapers[1133] = -0.749114990234375;
+        waveshapers[1134] = -0.724212646484375;
+        waveshapers[1135] = -0.6983642578125;
+        waveshapers[1136] = -0.671539306640625;
+        waveshapers[1137] = -0.643798828125;
+        waveshapers[1138] = -0.615203857421875;
+        waveshapers[1139] = -0.585784912109375;
+        waveshapers[1140] = -0.5555419921875;
+        waveshapers[1141] = -0.524566650390625;
+        waveshapers[1142] = -0.492889404296875;
+        waveshapers[1143] = -0.46051025390625;
+        waveshapers[1144] = -0.42755126953125;
+        waveshapers[1145] = -0.39398193359375;
+        waveshapers[1146] = -0.359893798828125;
+        waveshapers[1147] = -0.325286865234375;
+        waveshapers[1148] = -0.290283203125;
+        waveshapers[1149] = -0.254852294921875;
+        waveshapers[1150] = -0.219085693359375;
+        waveshapers[1151] = -0.18304443359375;
+        waveshapers[1152] = -0.146728515625;
+        waveshapers[1153] = -0.1102294921875;
+        waveshapers[1154] = -0.07354736328125;
+        waveshapers[1155] = -0.03680419921875;
+        waveshapers[1156] = 0.0;
+        waveshapers[1157] = 0.03680419921875;
+        waveshapers[1158] = 0.07354736328125;
+        waveshapers[1159] = 0.1102294921875;
+        waveshapers[1160] = 0.146728515625;
+        waveshapers[1161] = 0.18304443359375;
+        waveshapers[1162] = 0.219085693359375;
+        waveshapers[1163] = 0.254852294921875;
+        waveshapers[1164] = 0.290283203125;
+        waveshapers[1165] = 0.325286865234375;
+        waveshapers[1166] = 0.359893798828125;
+        waveshapers[1167] = 0.39398193359375;
+        waveshapers[1168] = 0.42755126953125;
+        waveshapers[1169] = 0.46051025390625;
+        waveshapers[1170] = 0.492889404296875;
+        waveshapers[1171] = 0.524566650390625;
+        waveshapers[1172] = 0.5555419921875;
+        waveshapers[1173] = 0.585784912109375;
+        waveshapers[1174] = 0.615203857421875;
+        waveshapers[1175] = 0.643798828125;
+        waveshapers[1176] = 0.671539306640625;
+        waveshapers[1177] = 0.6983642578125;
+        waveshapers[1178] = 0.724212646484375;
+        waveshapers[1179] = 0.749114990234375;
+        waveshapers[1180] = 0.772979736328125;
+        waveshapers[1181] = 0.795806884765625;
+        waveshapers[1182] = 0.81756591796875;
+        waveshapers[1183] = 0.83819580078125;
+        waveshapers[1184] = 0.857696533203125;
+        waveshapers[1185] = 0.87603759765625;
+        waveshapers[1186] = 0.8931884765625;
+        waveshapers[1187] = 0.909149169921875;
+        waveshapers[1188] = 0.923858642578125;
+        waveshapers[1189] = 0.93731689453125;
+        waveshapers[1190] = 0.949493408203125;
+        waveshapers[1191] = 0.96038818359375;
+        waveshapers[1192] = 0.970001220703125;
+        waveshapers[1193] = 0.978302001953125;
+        waveshapers[1194] = 0.985260009765625;
+        waveshapers[1195] = 0.990875244140625;
+        waveshapers[1196] = 0.995147705078125;
+        waveshapers[1197] = 0.998077392578125;
+        waveshapers[1198] = 0.999664306640625;
+        waveshapers[1199] = 0.999908447265625;
+        waveshapers[1200] = 0.998779296875;
+        waveshapers[1201] = 0.99627685546875;
+        waveshapers[1202] = 0.992462158203125;
+        waveshapers[1203] = 0.987274169921875;
+        waveshapers[1204] = 0.980743408203125;
+        waveshapers[1205] = 0.972900390625;
+        waveshapers[1206] = 0.9637451171875;
+        waveshapers[1207] = 0.953277587890625;
+        waveshapers[1208] = 0.9415283203125;
+        waveshapers[1209] = 0.928466796875;
+        waveshapers[1210] = 0.9141845703125;
+        waveshapers[1211] = 0.898651123046875;
+        waveshapers[1212] = 0.88189697265625;
+        waveshapers[1213] = 0.86395263671875;
+        waveshapers[1214] = 0.844818115234375;
+        waveshapers[1215] = 0.824554443359375;
+        waveshapers[1216] = 0.803192138671875;
+        waveshapers[1217] = 0.78070068359375;
+        waveshapers[1218] = 0.757171630859375;
+        waveshapers[1219] = 0.732635498046875;
+        waveshapers[1220] = 0.70709228515625;
+        waveshapers[1221] = 0.680572509765625;
+        waveshapers[1222] = 0.653167724609375;
+        waveshapers[1223] = 0.624847412109375;
+        waveshapers[1224] = 0.595672607421875;
+        waveshapers[1225] = 0.565704345703125;
+        waveshapers[1226] = 0.53497314453125;
+        waveshapers[1227] = 0.503509521484375;
+        waveshapers[1228] = 0.47137451171875;
+        waveshapers[1229] = 0.4385986328125;
+        waveshapers[1230] = 0.405242919921875;
+        waveshapers[1231] = 0.371307373046875;
+        waveshapers[1232] = 0.336883544921875;
+        waveshapers[1233] = 0.302001953125;
+        waveshapers[1234] = 0.266693115234375;
+        waveshapers[1235] = 0.231048583984375;
+        waveshapers[1236] = 0.195098876953125;
+        waveshapers[1237] = 0.158843994140625;
+        waveshapers[1238] = 0.122406005859375;
+        waveshapers[1239] = 0.085784912109375;
+        waveshapers[1240] = 0.049072265625;
+        waveshapers[1241] = 0.01226806640625;
+        waveshapers[1242] = -0.0245361328125;
+        waveshapers[1243] = -0.061309814453125;
+        waveshapers[1244] = -0.0980224609375;
+        waveshapers[1245] = -0.13458251953125;
+        waveshapers[1246] = -0.17095947265625;
+        waveshapers[1247] = -0.20709228515625;
+        waveshapers[1248] = -0.24298095703125;
+        waveshapers[1249] = -0.27850341796875;
+        waveshapers[1250] = -0.31365966796875;
+        waveshapers[1251] = -0.348419189453125;
+        waveshapers[1252] = -0.382659912109375;
+        waveshapers[1253] = -0.416412353515625;
+        waveshapers[1254] = -0.4495849609375;
+        waveshapers[1255] = -0.482177734375;
+        waveshapers[1256] = -0.51409912109375;
+        waveshapers[1257] = -0.545318603515625;
+        waveshapers[1258] = -0.5758056640625;
+        waveshapers[1259] = -0.605499267578125;
+        waveshapers[1260] = -0.634368896484375;
+        waveshapers[1261] = -0.662384033203125;
+        waveshapers[1262] = -0.68951416015625;
+        waveshapers[1263] = -0.7156982421875;
+        waveshapers[1264] = -0.740936279296875;
+        waveshapers[1265] = -0.76513671875;
+        waveshapers[1266] = -0.788330078125;
+        waveshapers[1267] = -0.8104248046875;
+        waveshapers[1268] = -0.831451416015625;
+        waveshapers[1269] = -0.851318359375;
+        waveshapers[1270] = -0.87005615234375;
+        waveshapers[1271] = -0.887603759765625;
+        waveshapers[1272] = -0.903961181640625;
+        waveshapers[1273] = -0.919097900390625;
+        waveshapers[1274] = -0.932952880859375;
+        waveshapers[1275] = -0.945587158203125;
+        waveshapers[1276] = -0.9569091796875;
+        waveshapers[1277] = -0.966949462890625;
+        waveshapers[1278] = -0.975677490234375;
+        waveshapers[1279] = -0.983062744140625;
+        waveshapers[1280] = -0.9891357421875;
+        waveshapers[1281] = -0.993865966796875;
+        waveshapers[1282] = -0.99725341796875;
+        waveshapers[1283] = -0.999298095703125;
+        waveshapers[1284] = -0.999969482421875;
+        // END GENERATED TABLES
+    }
+
+    // stmlib::Random::GetFloat: LCG on 32 bits. The product stays below 2^53, so f64 is exact.
+    f64 random_float()
+    {
+        f64 x = rng * 1664525.0 + 1013904223.0;
+        rng = x - floor(x / 4294967296.0) * 4294967296.0;
+        return rng / 4294967296.0;
+    }
+
+    f64 fract_f(f64 x)
+    {
+        return x - floor(x);
+    }
+
+    f64 sine(f64 phase)
+    {
+        return sin(6.283185307179586 * phase);
+    }
+
+    // stmlib::InterpolateHermite on a table that starts at `offset`.
+    f64 hermite_fold(f64 index, bool second)
+    {
+        f64 position = index * 512.0;
+        i32 i = (floor(position)).i32;
+        f64 f = position - (i).f64;
+        f64 xm1 = 0.0;
+        f64 x0 = 0.0;
+        f64 x1 = 0.0;
+        f64 x2 = 0.0;
+        if (second)
+        {
+            xm1 = fold_2[i];
+            x0 = fold_2[i + 1];
+            x1 = fold_2[i + 2];
+            x2 = fold_2[i + 3];
+        }
+        else
+        {
+            xm1 = fold[i];
+            x0 = fold[i + 1];
+            x1 = fold[i + 2];
+            x2 = fold[i + 3];
+        }
+        f64 c = (x1 - xm1) * 0.5;
+        f64 v = x0 - x1;
+        f64 w = c + v;
+        f64 a = w + v + (x2 - x0) * 0.5;
+        f64 b_neg = w + a;
+        return (((a * f) - b_neg) * f + c) * f + x0;
+    }
+
+    // ---- waveshaping engine ----
+
+    // One block of plaits::Oscillator::Render<OSCILLATOR_SHAPE_SLOPE>, written into block_out
+    // (slope) or block_aux (triangle).
+    void render_slope(i32 v, bool triangle, f64 frequency, f64 pw)
+    {
+        SlopeOsc s = ws_slopes[v];
+        if (triangle)
+            s = ws_triangles[v];
+        i32 b = v * 12;
+        f64 f_target = clamp_f(frequency, 0.000001, 0.25);
+        f64 pw_target = clamp_f(pw, f_target * 2.0, 1.0 - 2.0 * f_target);
+        f64 d_f = (f_target - s.frequency) / 12.0;
+        f64 d_pw = (pw_target - s.pw) / 12.0;
+        f64 next_sample = s.next_sample;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 this_sample = next_sample;
+            next_sample = 0.0;
+            s.frequency = s.frequency + d_f;
+            s.pw = s.pw + d_pw;
+            f64 f = s.frequency;
+            f64 p = s.pw;
+            s.phase = s.phase + f;
+            f64 slope_up = 1.0 / p;
+            f64 slope_down = 1.0 / (1.0 - p);
+            if (s.high != (s.phase < p))
+            {
+                f64 t = (s.phase - p) / f;
+                f64 discontinuity = (slope_up + slope_down) * f;
+                this_sample = this_sample - this_integrated_blep(t) * discontinuity;
+                next_sample = next_sample - next_integrated_blep(t) * discontinuity;
+                s.high = s.phase < p;
+            }
+            if (s.phase >= 1.0)
+            {
+                s.phase = s.phase - 1.0;
+                f64 t = s.phase / f;
+                f64 discontinuity = (slope_up + slope_down) * f;
+                this_sample = this_sample + this_integrated_blep(t) * discontinuity;
+                next_sample = next_sample + next_integrated_blep(t) * discontinuity;
+                s.high = true;
+            }
+            if (s.high)
+                next_sample = next_sample + s.phase * slope_up;
+            else
+                next_sample = next_sample + 1.0 - (s.phase - p) * slope_down;
+            if (triangle)
+                block_aux[b + n] = 2.0 * this_sample - 1.0;
+            else
+                block_out[b + n] = 2.0 * this_sample - 1.0;
+        }
+        s.next_sample = next_sample;
+        if (triangle)
+            ws_triangles[v] = s;
+        else
+            ws_slopes[v] = s;
+    }
+
+    f64 tame(f64 f0, f64 harmonics, f64 order)
+    {
+        f64 f = f0 * harmonics;
+        f64 max_f = 0.5 / order;
+        f64 max_amount = clamp_f(1.0 - (f - max_f) / (0.5 - max_f), 0.0, 1.0);
+        return max_amount * max_amount * max_amount;
+    }
+
+    void render_waveshaping(i32 v, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        f64 f0 = note_to_frequency(note, fs);
+        f64 pw = p_morph * 0.45 + 0.5;
+        render_slope(v, false, f0, pw);
+        render_slope(v, true, f0, 0.5);
+
+        f64 slope = 3.0 + fabs(p_morph - 0.5) * 5.0;
+        f64 shape_amount = fabs(p_harmonics - 0.5) * 2.0;
+        f64 shape_amount_attenuation = tame(f0, slope, 16.0);
+        f64 wavefolder_gain = p_timbre;
+        f64 wavefolder_gain_attenuation = tame(f0, slope * (3.0 + shape_amount * shape_amount_attenuation * 5.0), 12.0);
+        f64 d_shape = (0.5 + (p_harmonics - 0.5) * shape_amount_attenuation - ws_shape[v]) / 12.0;
+        f64 d_wf = (0.03 + 0.46 * wavefolder_gain * wavefolder_gain_attenuation - ws_wavefolder_gain[v]) / 12.0;
+        f64 overtone_gain = p_timbre * (2.0 - p_timbre);
+        f64 d_overtone = (overtone_gain * (2.0 - overtone_gain) - ws_overtone_gain[v]) / 12.0;
+
+        i32 b = v * 12;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            ws_shape[v] = ws_shape[v] + d_shape;
+            f64 shape = ws_shape[v] * 3.9999;
+            i32 shape_integral = (floor(shape)).i32;
+            f64 shape_fractional = shape - (shape_integral).f64;
+            f64 ws_index = 127.0 * block_out[b + n] + 128.0;
+            i32 ws_integral = (floor(ws_index)).i32;
+            f64 ws_fractional = ws_index - (ws_integral).f64;
+            // & 255, for the (never expected) case of a negative index
+            ws_integral = ws_integral - (floor((ws_integral).f64 / 256.0)).i32 * 256;
+            i32 base_1 = shape_integral * 257 + ws_integral;
+            i32 base_2 = base_1 + 257;
+            f64 x = waveshapers[base_1] + (waveshapers[base_1 + 1] - waveshapers[base_1]) * ws_fractional;
+            f64 y = waveshapers[base_2] + (waveshapers[base_2 + 1] - waveshapers[base_2]) * ws_fractional;
+            f64 mixed = x + (y - x) * shape_fractional;
+            ws_wavefolder_gain[v] = ws_wavefolder_gain[v] + d_wf;
+            f64 index = mixed * ws_wavefolder_gain[v] + 0.5;
+            f64 folded = hermite_fold(index, false);
+            f64 folded_2 = -hermite_fold(index, true);
+            f64 s = sine(block_aux[b + n] * 0.25 + 0.5);
+            ws_overtone_gain[v] = ws_overtone_gain[v] + d_overtone;
+            block_out[b + n] = folded;
+            block_aux[b + n] = s + (folded_2 - s) * ws_overtone_gain[v];
+        }
+    }
+
+    // ---- FM engine: two operators and a sub, 4x oversampled ----
+
+    void render_fm(i32 v, f64 note_value, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        FmState fm = fms[v];
+        i32 b = v * 12;
+        f64 note = note_value - 24.0;
+        f64 q = p_harmonics * 128.0;
+        i32 qi = (floor(q)).i32;
+        f64 ratio = fm_quantizer[qi] + (fm_quantizer[qi + 1] - fm_quantizer[qi]) * (q - (qi).f64);
+        f64 modulator_note = note + ratio;
+        f64 target_modulator_frequency = clamp_f(note_to_frequency(modulator_note, fs), 0.0, 0.5);
+        f64 hf_taming = clamp_f(1.0 - (modulator_note - 72.0) * 0.025, 0.0, 1.0);
+        hf_taming = hf_taming * hf_taming;
+        f64 d_carrier = (note_to_frequency(note, fs) - fm.carrier_frequency) / 12.0;
+        f64 d_modulator = (target_modulator_frequency - fm.modulator_frequency) / 12.0;
+        f64 d_amount = (2.0 * p_timbre * p_timbre * hf_taming - fm.amount) / 12.0;
+        f64 d_feedback = (2.0 * p_morph - 1.0 - fm.feedback) / 12.0;
+
+        f64 carrier_head = fm.carrier_fir;
+        f64 carrier_tail = 0.0;
+        f64 sub_head = fm.sub_fir;
+        f64 sub_tail = 0.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            fm.amount = fm.amount + d_amount;
+            fm.feedback = fm.feedback + d_feedback;
+            fm.carrier_frequency = fm.carrier_frequency + d_carrier;
+            fm.modulator_frequency = fm.modulator_frequency + d_modulator;
+            f64 amount = fm.amount;
+            f64 feedback = fm.feedback;
+            f64 phase_feedback = 0.0;
+            if (feedback < 0.0)
+                phase_feedback = 0.5 * feedback * feedback;
+            f64 modulator_fb = 0.0;
+            if (feedback > 0.0)
+                modulator_fb = 0.25 * feedback * feedback;
+            f64 carrier_increment = fm.carrier_frequency;
+            for (i32 j = 0; j < 4; ++j)
+            {
+                fm.modulator_phase = fract_f(fm.modulator_phase
+                    + fm.modulator_frequency * (1.0 + fm.previous_sample * phase_feedback));
+                fm.carrier_phase = fract_f(fm.carrier_phase + carrier_increment);
+                fm.sub_phase = fract_f(fm.sub_phase + 0.5 * carrier_increment);
+                f64 modulator = sine(fm.modulator_phase + modulator_fb * fm.previous_sample);
+                f64 carrier = sine(fm.carrier_phase + amount * modulator);
+                f64 sub = sine(fm.sub_phase + amount * carrier * 0.25);
+                fm.previous_sample = fm.previous_sample + 0.05 * (carrier - fm.previous_sample);
+                carrier_head = carrier_head + carrier * downsampler_fir[3 - j];
+                carrier_tail = carrier_tail + carrier * downsampler_fir[j];
+                sub_head = sub_head + sub * downsampler_fir[3 - j];
+                sub_tail = sub_tail + sub * downsampler_fir[j];
+            }
+            block_out[b + n] = carrier_head;
+            carrier_head = carrier_tail;
+            carrier_tail = 0.0;
+            block_aux[b + n] = sub_head;
+            sub_head = sub_tail;
+            sub_tail = 0.0;
+        }
+        fm.carrier_fir = carrier_head;
+        fm.sub_fir = sub_head;
+        fms[v] = fm;
+    }
+
+    // ---- string engine (StringEngine + StringVoice + String) ----
+
+    void reset_strings(i32 v)
+    {
+        StringState clean;
+        for (i32 i = 0; i < 3; ++i)
+            strings[v * 3 + i] = clean;
+        for (i32 i = 0; i < 3072; ++i)
+            string_line[v * 3072 + i] = 0.0;
+        for (i32 i = 0; i < 768; ++i)
+            stretch_line[v * 768 + i] = 0.0;
+        for (i32 i = 0; i < 16; ++i)
+            f0_history[v * 16 + i] = 0.0;
+        f0_history_ptr[v] = 0;
+    }
+
+    // DelayLine<float, 1024>::Read(float) of string i.
+    f64 line_read(i32 i, i32 write_ptr, f64 delay)
+    {
+        i32 d = (floor(delay)).i32;
+        f64 f = delay - (d).f64;
+        i32 base = i * 1024;
+        f64 a = string_line[base + (write_ptr + d) % 1024];
+        f64 b = string_line[base + (write_ptr + d + 1) % 1024];
+        return a + (b - a) * f;
+    }
+
+    f64 line_read_hermite(i32 i, i32 write_ptr, f64 delay)
+    {
+        i32 d = (floor(delay)).i32;
+        f64 f = delay - (d).f64;
+        i32 base = i * 1024;
+        i32 t = write_ptr + d + 1024;
+        f64 xm1 = string_line[base + (t - 1) % 1024];
+        f64 x0 = string_line[base + t % 1024];
+        f64 x1 = string_line[base + (t + 1) % 1024];
+        f64 x2 = string_line[base + (t + 2) % 1024];
+        f64 c = (x1 - xm1) * 0.5;
+        f64 v = x0 - x1;
+        f64 w = c + v;
+        f64 a = w + v + (x2 - x0) * 0.5;
+        f64 b_neg = w + a;
+        return (((a * f) - b_neg) * f + c) * f + x0;
+    }
+
+    void render_string_voice(i32 i, i32 v, bool sustain, bool trigger, f64 accent, f64 f0, f64 structure,
+                             f64 brightness_in, f64 damping_in, f64 fs)
+    {
+        StringState s = strings[i];
+        i32 b = v * 12;
+        f64 density = brightness_in * brightness_in;
+        f64 brightness = brightness_in + 0.25 * accent * (1.0 - brightness_in);
+        f64 damping = damping_in + 0.25 * accent * (1.0 - damping_in);
+
+        // Excitation.
+        if (trigger || sustain)
+        {
+            f64 f = 4.0 * f0;
+            f64 cutoff = fmin(f * pow(2.0, (brightness * (2.0 - brightness) - 0.5) * 6.0), 0.499);
+            f64 q = 0.5;
+            if (sustain)
+                q = 1.0;
+            s.remaining_noise = (floor(1.0 / f0)).i32;
+            s.exc_g = cutoff * (3.141592653589793 + 11.583944967760011 * cutoff * cutoff);
+            s.exc_r = 1.0 / q;
+            s.exc_h = 1.0 / (1.0 + s.exc_r * s.exc_g + s.exc_g * s.exc_g);
+        }
+        if (sustain)
+        {
+            f64 dust_f = 0.00005 + 0.99995 * density * density;
+            for (i32 n = 0; n < 12; ++n)
+            {
+                f64 u = random_float();
+                f64 dust = 0.0;
+                if (u < dust_f)
+                    dust = u / dust_f;
+                excitation[n] = dust * (8.0 - dust_f * 6.0) * accent;
+            }
+        }
+        else if (s.remaining_noise > 0)
+        {
+            i32 noise_samples = s.remaining_noise;
+            if (noise_samples > 12)
+                noise_samples = 12;
+            s.remaining_noise = s.remaining_noise - noise_samples;
+            for (i32 n = 0; n < 12; ++n)
+            {
+                if (n < noise_samples)
+                    excitation[n] = 2.0 * random_float() - 1.0;
+                else
+                    excitation[n] = 0.0;
+            }
+        }
+        else
+        {
+            for (i32 n = 0; n < 12; ++n)
+                excitation[n] = 0.0;
+        }
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 hp = (excitation[n] - s.exc_r * s.exc_s1 - s.exc_g * s.exc_s1 - s.exc_s2) * s.exc_h;
+            f64 bp = s.exc_g * hp + s.exc_s1;
+            s.exc_s1 = s.exc_g * hp + bp;
+            f64 lp = s.exc_g * bp + s.exc_s2;
+            s.exc_s2 = s.exc_g * bp + lp;
+            excitation[n] = lp;
+            block_aux[b + n] = block_aux[b + n] + lp;
+        }
+
+        f64 non_linearity = 0.0;
+        if (structure < 0.24)
+            non_linearity = (structure - 0.24) * 4.166;
+        else if (structure > 0.26)
+            non_linearity = (structure - 0.26) * 1.35135;
+        bool dispersion = non_linearity > 0.0;
+        f64 amount = fabs(non_linearity);
+
+        // String::ProcessInternal. A string whose f0 is still 0 (the f0 history starts empty)
+        // gets 1/0 = inf in Plaits: delay clamped to the maximum and a source ratio of 0.
+        f64 delay = 1020.0;
+        if (f0 > 0.0)
+            delay = clamp_f(1.0 / f0, 4.0, 1020.0);
+        f64 src_ratio = delay * f0;
+        if (src_ratio >= 0.9999)
+        {
+            s.src_phase = 1.0;
+            src_ratio = 1.0;
+        }
+        f64 damping_cutoff = fmin(12.0 + damping * damping * 60.0 + brightness * 24.0, 84.0);
+        f64 damping_f = fmin(f0 * pow(2.0, damping_cutoff / 12.0), 0.499);
+        if (damping >= 0.95)
+        {
+            f64 to_infinite = 20.0 * (damping - 0.95);
+            brightness = brightness + to_infinite * (1.0 - brightness);
+            damping_f = damping_f + to_infinite * (0.4999 - damping_f);
+            damping_cutoff = damping_cutoff + to_infinite * (128.0 - damping_cutoff);
+        }
+        // Svf with FREQUENCY_FAST and Q 0.5.
+        f64 df2 = damping_f * damping_f;
+        // 0.326 * pi^3 and 0.1823 * pi^5
+        s.iir_g = damping_f * (3.141592653589793 + df2 * (10.10804619777774 + df2 * 55.7873885363568));
+        s.iir_r = 2.0;
+        s.iir_h = 1.0 / (1.0 + s.iir_r * s.iir_g + s.iir_g * s.iir_g);
+        i32 ci = (floor(damping_cutoff)).i32;
+        f64 damping_compensation = svf_shift[ci] + (svf_shift[ci + 1] - svf_shift[ci]) * (damping_cutoff - (ci).f64);
+        s.d_delay = (delay * damping_compensation - s.delay) / 12.0;
+
+        f64 stretch_point = amount * (2.0 - amount) * 0.225;
+        f64 stretch_correction = clamp_f((160.0 / fs) * delay, 1.0, 2.1);
+        f64 noise_amount_sqrt = 0.0;
+        if (amount > 0.75)
+            noise_amount_sqrt = 4.0 * (amount - 0.75);
+        f64 noise_amount = noise_amount_sqrt * noise_amount_sqrt * 0.1;
+        f64 noise_filter = 0.06 + 0.94 * brightness * brightness;
+        f64 bridge_curving = amount * amount * 0.01;
+        f64 ap_gain = -0.618 * amount / (0.15 + fabs(amount));
+        f64 dc_pole = 1.0 - 20.0 / fs;
+
+        for (i32 n = 0; n < 12; ++n)
+        {
+            s.src_phase = s.src_phase + src_ratio;
+            if (s.src_phase > 1.0)
+            {
+                s.src_phase = s.src_phase - 1.0;
+                s.delay = s.delay + s.d_delay;
+                f64 d = s.delay;
+                f64 value = 0.0;
+                if (dispersion)
+                {
+                    f64 noise = random_float() - 0.5;
+                    s.dispersion_noise = s.dispersion_noise + noise_filter * (noise - s.dispersion_noise);
+                    d = d * (1.0 + s.dispersion_noise * noise_amount);
+                    f64 ap_delay = d * stretch_point;
+                    f64 main_delay = d - ap_delay * (0.408 - stretch_point * 0.308) * stretch_correction;
+                    if (ap_delay >= 4.0 && main_delay >= 4.0)
+                    {
+                        value = line_read(i, s.write_ptr, main_delay);
+                        // DelayLine<float, 256>::Allpass with an integer delay.
+                        i32 ap = (floor(ap_delay)).i32;
+                        f64 read = stretch_line[i * 256 + (s.stretch_ptr + ap) % 256];
+                        f64 write = value + ap_gain * read;
+                        stretch_line[i * 256 + s.stretch_ptr] = write;
+                        s.stretch_ptr = (s.stretch_ptr + 255) % 256;
+                        value = -write * ap_gain + read;
+                    }
+                    else
+                    {
+                        value = line_read_hermite(i, s.write_ptr, d);
+                    }
+                }
+                else
+                {
+                    d = d * (1.0 - s.curved_bridge * bridge_curving);
+                    value = line_read_hermite(i, s.write_ptr, d);
+                    f64 bent = fabs(value) - 0.025;
+                    f64 sign = -1.5;
+                    if (value > 0.0)
+                        sign = 1.0;
+                    s.curved_bridge = (fabs(bent) + bent) * sign;
+                }
+                value = clamp_f(value + excitation[n], -20.0, 20.0);
+                // DCBlocker
+                f64 old_x = s.dc_x;
+                s.dc_x = value;
+                s.dc_y = s.dc_y * dc_pole + value - old_x;
+                value = s.dc_y;
+                // damping filter, low-pass
+                f64 hp = (value - s.iir_r * s.iir_s1 - s.iir_g * s.iir_s1 - s.iir_s2) * s.iir_h;
+                f64 bp = s.iir_g * hp + s.iir_s1;
+                s.iir_s1 = s.iir_g * hp + bp;
+                f64 lp = s.iir_g * bp + s.iir_s2;
+                s.iir_s2 = s.iir_g * bp + lp;
+                value = lp;
+                string_line[i * 1024 + s.write_ptr] = value;
+                s.write_ptr = (s.write_ptr + 1023) % 1024;
+                s.out_1 = s.out_0;
+                s.out_0 = value;
+            }
+            block_out[b + n] = block_out[b + n] + s.out_1 + (s.out_0 - s.out_1) * s.src_phase;
+        }
+        strings[i] = s;
+    }
+
+    void render_string(i32 v, bool rising_edge, bool unpatched, f64 note, f64 p_harmonics, f64 p_timbre,
+                       f64 p_morph, f64 fs)
+    {
+        if (rising_edge)
+        {
+            string_f0[v * 3 + active_string[v]] = f0_history[v * 16 + (f0_history_ptr[v] + 14) % 16];
+            active_string[v] = (active_string[v] + 1) % 3;
+        }
+        f64 f0 = note_to_frequency(note, fs);
+        string_f0[v * 3 + active_string[v]] = f0;
+        f0_history[v * 16 + f0_history_ptr[v]] = f0;
+        f0_history_ptr[v] = (f0_history_ptr[v] + 15) % 16;
+        i32 b = v * 12;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            block_out[b + n] = 0.0;
+            block_aux[b + n] = 0.0;
+        }
+        for (i32 i = 0; i < 3; ++i)
+        {
+            bool here = i == active_string[v];
+            render_string_voice(v * 3 + i, v, unpatched && here, rising_edge && here, 0.8, string_f0[v * 3 + i],
+                                p_harmonics, p_timbre * p_timbre, p_morph, fs);
+        }
+    }
+
+    // stmlib::Limiter, pre-gain 1 (Plaits' engines with a negative output gain).
+    f64 limit(i32 v, f64 x, bool aux)
+    {
+        f64 peak = limiter_out[v];
+        if (aux)
+            peak = limiter_aux[v];
+        f64 error = fabs(x) - peak;
+        if (error > 0.0)
+            peak = peak + 0.05 * error;
+        else
+            peak = peak + 0.00002 * error;
+        if (aux)
+            limiter_aux[v] = peak;
+        else
+            limiter_out[v] = peak;
+        f64 gain = 1.0;
+        if (peak > 1.0)
+            gain = 1.0 / peak;
+        return x * gain * 0.8;
+    }
+
+    void remove_key(i32 key)
+    {
+        i32 j = 0;
+        for (i32 i = 0; i < held_count; ++i)
+        {
+            if (held[i] != key)
+            {
+                held[j] = held[i];
+                j = j + 1;
+            }
+        }
+        held_count = j;
+    }
+
+    f64 clamp_f(f64 x, f64 lo, f64 hi)
+    {
+        return fmin(hi, fmax(lo, x));
+    }
+
+    // Plaits' NoteToFrequency, normalised to Bitwig's sample rate (MIDI 69 = 440 Hz).
+    f64 note_to_frequency(f64 note, f64 fs)
+    {
+        f64 n = clamp_f(note - 9.0, -128.0, 127.0);
+        return 13.75 * pow(2.0, n / 12.0) / fs;
+    }
+
+    f64 this_blep(f64 t)
+    {
+        return 0.5 * t * t;
+    }
+
+    f64 next_blep(f64 t)
+    {
+        f64 u = 1.0 - t;
+        return -0.5 * u * u;
+    }
+
+    f64 next_integrated_blep(f64 t)
+    {
+        f64 t1 = 0.5 * t;
+        f64 t2 = t1 * t1;
+        f64 t4 = t2 * t2;
+        return 0.1875 - t1 + 1.5 * t2 - t4;
+    }
+
+    f64 this_integrated_blep(f64 t)
+    {
+        return next_integrated_blep(1.0 - t);
+    }
+
+    f64 squash(f64 x)
+    {
+        return x * x * (3.0 - 2.0 * x);
+    }
+
+    f64 compute_detuning(f64 amount)
+    {
+        f64 detune = clamp_f(2.05 * amount - 1.025, -1.0, 1.0);
+        f64 sign = 1.0;
+        if (detune < 0.0)
+            sign = -1.0;
+        detune = detune * sign * 3.9999;
+        i32 integral = (floor(detune)).i32;
+        f64 fractional = detune - (integral).f64;
+        f64 a = intervals[integral];
+        f64 b = intervals[integral + 1];
+        return (a + (b - a) * squash(squash(fractional))) * sign;
+    }
+
+    // Start a block: the oscillator moves to these values over the next 12 samples.
+    void set_shape(i32 i, f64 master_frequency, f64 frequency, f64 pw, f64 waveshape)
+    {
+        VarShape s = osc[i];
+        f64 mf = fmin(master_frequency, 0.25);
+        f64 f = fmin(frequency, 0.25);
+        f64 p = pw;
+        if (f >= 0.25)
+            p = 0.5;
+        else
+            p = clamp_f(p, f * 2.0, 1.0 - 2.0 * f);
+        s.d_master = (mf - s.master_frequency) / 12.0;
+        s.d_slave = (f - s.slave_frequency) / 12.0;
+        s.d_pw = (p - s.pw) / 12.0;
+        s.d_shape = (waveshape - s.waveshape) / 12.0;
+        osc[i] = s;
+    }
+
+    f64 naive_shape(f64 phase, f64 pw, f64 slope_up, f64 slope_down, f64 triangle_amount, f64 square_amount)
+    {
+        f64 saw_value = phase;
+        f64 square = 1.0;
+        f64 triangle = 1.0 - (phase - pw) * slope_down;
+        if (phase < pw)
+        {
+            square = 0.0;
+            triangle = phase * slope_up;
+        }
+        saw_value = saw_value + (square - saw_value) * square_amount;
+        saw_value = saw_value + (triangle - saw_value) * triangle_amount;
+        return saw_value;
+    }
+
+    // One sample of VariableShapeOscillator::Render<enable_sync = true, output_phase = false>.
+    f64 tick_shape(i32 i)
+    {
+        VarShape s = osc[i];
+        bool reset = false;
+        bool transition_during_reset = false;
+        f64 reset_time = 0.0;
+        f64 this_sample = s.next_sample;
+        f64 next_sample = 0.0;
+
+        s.master_frequency = s.master_frequency + s.d_master;
+        s.slave_frequency = s.slave_frequency + s.d_slave;
+        s.pw = s.pw + s.d_pw;
+        s.waveshape = s.waveshape + s.d_shape;
+        f64 master_frequency = s.master_frequency;
+        f64 slave_frequency = s.slave_frequency;
+        f64 pw = s.pw;
+        f64 waveshape = s.waveshape;
+
+        f64 square_amount = fmax(waveshape - 0.5, 0.0) * 2.0;
+        f64 triangle_amount = fmax(1.0 - waveshape * 2.0, 0.0);
+        f64 slope_up = 1.0 / pw;
+        f64 slope_down = 1.0 / (1.0 - pw);
+
+        s.master_phase = s.master_phase + master_frequency;
+        if (s.master_phase >= 1.0)
+        {
+            s.master_phase = s.master_phase - 1.0;
+            reset_time = s.master_phase / master_frequency;
+            f64 slave_phase_at_reset = s.slave_phase + (1.0 - reset_time) * slave_frequency;
+            reset = true;
+            if (slave_phase_at_reset >= 1.0)
+            {
+                slave_phase_at_reset = slave_phase_at_reset - 1.0;
+                transition_during_reset = true;
+            }
+            if (!s.high && slave_phase_at_reset >= pw)
+                transition_during_reset = true;
+            f64 value = naive_shape(slave_phase_at_reset, pw, slope_up, slope_down, triangle_amount, square_amount);
+            this_sample = this_sample - value * this_blep(reset_time);
+            next_sample = next_sample - value * next_blep(reset_time);
+        }
+
+        s.slave_phase = s.slave_phase + slave_frequency;
+        // Plaits: while (transition_during_reset || !reset) { ... break ... }, bounded here.
+        bool going = transition_during_reset || !reset;
+        for (i32 pass = 0; pass < 4; ++pass)
+        {
+            if (going && !s.high)
+            {
+                if (s.slave_phase < pw)
+                {
+                    going = false;
+                }
+                else
+                {
+                    f64 t = (s.slave_phase - pw) / (s.previous_pw - pw + slave_frequency);
+                    f64 triangle_step = (slope_up + slope_down) * slave_frequency * triangle_amount;
+                    this_sample = this_sample + square_amount * this_blep(t);
+                    next_sample = next_sample + square_amount * next_blep(t);
+                    this_sample = this_sample - triangle_step * this_integrated_blep(t);
+                    next_sample = next_sample - triangle_step * next_integrated_blep(t);
+                    s.high = true;
+                }
+            }
+            if (going && s.high)
+            {
+                if (s.slave_phase < 1.0)
+                {
+                    going = false;
+                }
+                else
+                {
+                    s.slave_phase = s.slave_phase - 1.0;
+                    f64 t = s.slave_phase / slave_frequency;
+                    f64 triangle_step = (slope_up + slope_down) * slave_frequency * triangle_amount;
+                    this_sample = this_sample - (1.0 - triangle_amount) * this_blep(t);
+                    next_sample = next_sample - (1.0 - triangle_amount) * next_blep(t);
+                    this_sample = this_sample + triangle_step * this_integrated_blep(t);
+                    next_sample = next_sample + triangle_step * next_integrated_blep(t);
+                    s.high = false;
+                }
+            }
+        }
+
+        if (reset)
+        {
+            s.slave_phase = reset_time * slave_frequency;
+            s.high = false;
+        }
+
+        next_sample = next_sample + naive_shape(s.slave_phase, pw, slope_up, slope_down, triangle_amount, square_amount);
+        s.previous_pw = pw;
+        s.next_sample = next_sample;
+        osc[i] = s;
+        return 2.0 * this_sample - 1.0;
+    }
+
+    void set_saw(i32 v, f64 frequency, f64 pw, f64 waveshape)
+    {
+        VarSaw sw = saws[v];
+        f64 f = fmin(frequency, 0.25);
+        f64 p = pw;
+        if (f >= 0.25)
+            p = 0.5;
+        else
+            p = clamp_f(p, f * 2.0, 1.0 - 2.0 * f);
+        sw.d_frequency = (f - sw.frequency) / 12.0;
+        sw.d_pw = (p - sw.pw) / 12.0;
+        sw.d_shape = (waveshape - sw.waveshape) / 12.0;
+        saws[v] = sw;
+    }
+
+    // One sample of VariableSawOscillator::Render (notch depth 0.2).
+    f64 tick_saw(i32 v)
+    {
+        VarSaw sw = saws[v];
+        f64 this_sample = sw.next_sample;
+        f64 next_sample = 0.0;
+        sw.frequency = sw.frequency + sw.d_frequency;
+        sw.pw = sw.pw + sw.d_pw;
+        sw.waveshape = sw.waveshape + sw.d_shape;
+        f64 frequency = sw.frequency;
+        f64 pw = sw.pw;
+        f64 triangle_amount = sw.waveshape;
+        f64 notch_amount = 1.0 - sw.waveshape;
+        f64 slope_up = 1.0 / pw;
+        f64 slope_down = 1.0 / (1.0 - pw);
+
+        sw.phase = sw.phase + frequency;
+        if (!sw.high && sw.phase >= pw)
+        {
+            f64 triangle_step = (slope_up + slope_down) * frequency * triangle_amount;
+            f64 notch = (0.2 + 1.0 - pw) * notch_amount;
+            f64 t = (sw.phase - pw) / (sw.previous_pw - pw + frequency);
+            this_sample = this_sample + notch * this_blep(t);
+            next_sample = next_sample + notch * next_blep(t);
+            this_sample = this_sample - triangle_step * this_integrated_blep(t);
+            next_sample = next_sample - triangle_step * next_integrated_blep(t);
+            sw.high = true;
+        }
+        else if (sw.phase >= 1.0)
+        {
+            sw.phase = sw.phase - 1.0;
+            f64 triangle_step = (slope_up + slope_down) * frequency * triangle_amount;
+            f64 notch = 1.2 * notch_amount;
+            f64 t = sw.phase / frequency;
+            this_sample = this_sample - notch * this_blep(t);
+            next_sample = next_sample - notch * next_blep(t);
+            this_sample = this_sample + triangle_step * this_integrated_blep(t);
+            next_sample = next_sample + triangle_step * next_integrated_blep(t);
+            sw.high = false;
+        }
+
+        f64 notch_saw = 1.2;
+        f64 triangle = 1.0 - (sw.phase - pw) * slope_down;
+        if (sw.phase < pw)
+        {
+            notch_saw = sw.phase;
+            triangle = sw.phase * slope_up;
+        }
+        next_sample = next_sample + notch_saw * notch_amount + triangle * triangle_amount;
+        sw.previous_pw = pw;
+        sw.next_sample = next_sample;
+        saws[v] = sw;
+        return (2.0 * this_sample - 1.0) / 1.2;
+    }
+
+    // Plaits' ApplyModulations with the internal envelope (TRIG patched) or without it.
+    f64 apply_modulation(f64 base, f64 amount, bool use_envelope, f64 envelope, f64 default_modulation, f64 lo, f64 hi)
+    {
+        f64 a = amount * fmax(fabs(amount) - 0.05, 0.05) * 1.05;
+        f64 m = default_modulation;
+        if (use_envelope)
+            m = envelope;
+        return clamp_f(base + a * m, lo, hi);
+    }
+
+    // ---- virtual analog engine, VA_VARIANT 2: set the oscillators for the next block ----
+    void set_virtual_analog(i32 v, f64 p_note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        f64 sync_amount = p_timbre * p_timbre;
+        f64 auxiliary_detune = compute_detuning(p_harmonics);
+        f64 primary_f = note_to_frequency(p_note, fs);
+        f64 auxiliary_f = note_to_frequency(p_note + auxiliary_detune, fs);
+        f64 primary_sync_f = note_to_frequency(p_note + sync_amount * 48.0, fs);
+        f64 auxiliary_sync_f = note_to_frequency(p_note + auxiliary_detune + sync_amount * 48.0, fs);
+        f64 shape = clamp_f(p_morph * 1.5, 0.0, 1.0);
+        f64 pw = clamp_f(0.5 + (p_morph - 0.66) * 1.46, 0.5, 0.995);
+        set_shape(v * 3, primary_f, primary_sync_f, pw, shape);
+        set_shape(v * 3 + 1, auxiliary_f, auxiliary_sync_f, pw, shape);
+
+        f64 square_pw = clamp_f(1.3 * p_timbre - 0.15, 0.005, 0.5);
+        f64 square_sync_ratio = 0.0;
+        if (p_timbre >= 0.5)
+            square_sync_ratio = (p_timbre - 0.5) * (p_timbre - 0.5) * 4.0 * 48.0;
+        f64 sq_gain = fmin(p_timbre * 8.0, 1.0);
+        f64 saw_pw = 1.0 - (p_morph - 0.5) * 2.0;
+        if (p_morph < 0.5)
+            saw_pw = p_morph + 0.5;
+        saw_pw = clamp_f(saw_pw * 1.1, 0.005, 1.0);
+        f64 saw_shape = clamp_f(10.0 - 21.0 * p_morph, 0.0, 1.0);
+        f64 sw_gain = clamp_f(8.0 * (1.0 - p_morph), 0.02, 1.0);
+        set_shape(v * 3 + 2, primary_f, note_to_frequency(p_note + square_sync_ratio, fs), square_pw, 1.0);
+        set_saw(v, auxiliary_f, saw_pw, saw_shape);
+        f64 norm = 1.0 / fmax(sq_gain, sw_gain);
+        d_square_gain[v] = (sq_gain * 0.3 * norm - square_gain[v]) / 12.0;
+        d_saw_gain[v] = (sw_gain * 0.5 * norm - saw_gain[v]) / 12.0;
+    }
+
+    // Note plus a frequency offset in Hz, back in semitones.
+    f64 shift_hz(f64 note, f64 hz)
+    {
+        if (hz == 0.0)
+            return note;
+        f64 f = fmax(1.0, 440.0 * pow(2.0, (note - 69.0) / 12.0) + hz);
+        return 69.0 + 12.0 * log(f / 440.0) / 0.6931471805599453;
+    }
+
+    // The right voice starts from the left one's state.
+    void copy_voice()
+    {
+        for (i32 i = 0; i < 3; ++i)
+        {
+            osc[3 + i] = osc[i];
+            strings[3 + i] = strings[i];
+            string_f0[3 + i] = string_f0[i];
+        }
+        saws[1] = saws[0];
+        ws_slopes[1] = ws_slopes[0];
+        ws_triangles[1] = ws_triangles[0];
+        ws_shape[1] = ws_shape[0];
+        ws_wavefolder_gain[1] = ws_wavefolder_gain[0];
+        ws_overtone_gain[1] = ws_overtone_gain[0];
+        fms[1] = fms[0];
+        for (i32 i = 0; i < 3072; ++i)
+            string_line[3072 + i] = string_line[i];
+        for (i32 i = 0; i < 768; ++i)
+            stretch_line[768 + i] = stretch_line[i];
+        for (i32 i = 0; i < 16; ++i)
+            f0_history[16 + i] = f0_history[i];
+        for (i32 i = 0; i < 12; ++i)
+        {
+            block_out[12 + i] = block_out[i];
+            block_aux[12 + i] = block_aux[i];
+        }
+        f0_history_ptr[1] = f0_history_ptr[0];
+        active_string[1] = active_string[0];
+        limiter_out[1] = limiter_out[0];
+        limiter_aux[1] = limiter_aux[0];
+        square_gain[1] = square_gain[0];
+        d_square_gain[1] = d_square_gain[0];
+        saw_gain[1] = saw_gain[0];
+        d_saw_gain[1] = d_saw_gain[0];
+        out_s1[1] = out_s1[0];
+        out_s2[1] = out_s2[0];
+        aux_s1[1] = aux_s1[0];
+        aux_s2[1] = aux_s2[0];
+    }
+
+    // One sample of voice v: engine, limiter and low-pass gate, into voice_out and voice_aux.
+    void run_voice(i32 v, i32 pos)
+    {
+        f64 out_value = 0.0;
+        f64 aux_value = 0.0;
+        if (current_engine == 0)
+        {
+            f64 primary = tick_shape(v * 3);
+            f64 auxiliary = tick_shape(v * 3 + 1);
+            aux_value = (auxiliary - primary) * 0.5;
+            f64 square = tick_shape(v * 3 + 2);
+            f64 saw_value = tick_saw(v);
+            square_gain[v] = square_gain[v] + d_square_gain[v];
+            saw_gain[v] = saw_gain[v] + d_saw_gain[v];
+            out_value = saw_value * saw_gain[v] + square_gain[v] * square;
+        }
+        else
+        {
+            out_value = block_out[v * 12 + pos];
+            aux_value = block_aux[v * 12 + pos];
+        }
+        f64 o = out_value;
+        f64 a = aux_value;
+        if (engine_out_gain < 0.0)
+            o = limit(v, o, false);
+        if (engine_aux_gain < 0.0)
+            a = limit(v, a, true);
+        if (lpg_bypass)
+        {
+            o = o * fabs(engine_out_gain);
+            a = a * fabs(engine_aux_gain);
+        }
+        else
+        {
+            f64 s = o * out_gain;
+            f64 hp = (s - svf_r * out_s1[v] - svf_g * out_s1[v] - out_s2[v]) * svf_h;
+            f64 bp = svf_g * hp + out_s1[v];
+            out_s1[v] = svf_g * hp + bp;
+            f64 lp = svf_g * bp + out_s2[v];
+            out_s2[v] = svf_g * bp + lp;
+            o = lp + (s - lp) * lpg_hf_bleed;
+
+            f64 sa = a * aux_gain;
+            f64 hpa = (sa - svf_r * aux_s1[v] - svf_g * aux_s1[v] - aux_s2[v]) * svf_h;
+            f64 bpa = svf_g * hpa + aux_s1[v];
+            aux_s1[v] = svf_g * hpa + bpa;
+            f64 lpa = svf_g * bpa + aux_s2[v];
+            aux_s2[v] = svf_g * bpa + lpa;
+            a = lpa + (sa - lpa) * lpg_hf_bleed;
+        }
+        voice_out = o;
+        voice_aux = a;
+    }
+
+    process
+    {
+        f64 fs = (EC.samplerate).f64;
+        // Plaits' control rates are per 12-sample block at 48 kHz.
+        f64 rate_scale = 48000.0 / fs;
+
+        if (block_pos == 0)
+        {
+            f64 k_semi = clamp_f((semi).f64, -24.0, 24.0);
+            f64 k_harmonics = clamp_f((harmonics).f64, 0.0, 1.0);
+            f64 k_timbre = clamp_f((timbre).f64, 0.0, 1.0);
+            f64 k_morph = clamp_f((morph).f64, 0.0, 1.0);
+            f64 k_fm_env = clamp_f((fm_env).f64, -1.0, 1.0);
+            f64 k_timbre_env = clamp_f((timbre_env).f64, -1.0, 1.0);
+            f64 k_morph_env = clamp_f((morph_env).f64, -1.0, 1.0);
+            f64 k_decay = clamp_f((decay).f64, 0.0, 1.0);
+            f64 k_colour = clamp_f((lpg_colour).f64, 0.0, 1.0);
+            bool triggered = lpg_on;
+
+            // Trigger: a note on is a rising edge on TRIG.
+            bool rising_edge = false;
+            if (trigger_request != 0)
+            {
+                trigger_request = 0;
+                rising_edge = true;
+                if (triggered)
+                    ramp_up = true;
+                decay_env = 1.0;
+            }
+
+            // Engine change: Plaits resets the engine and the post-processors' limiters.
+            i32 e = engine;
+            if (e < 0 || e > 3)
+                e = 0;
+            if (e != current_engine)
+            {
+                for (i32 v = 0; v < 2; ++v)
+                {
+                    if (e == 3)
+                        reset_strings(v);
+                    limiter_out[v] = 0.5;
+                    limiter_aux[v] = 0.5;
+                }
+                current_engine = e;
+            }
+
+            // Pitch, as ATEK303's oscillator: ratio (octaves), semitones, then a Hz offset per voice.
+            f64 note_in_value = key_now + k_semi + 12.0 * ((ratio).f64 - 2.0);
+            f64 note = 0.5 * (note_in_value + previous_note);
+            previous_note = note_in_value;
+            f64 k_hz = clamp_f((detune_hz).f64, -100.0, 100.0);
+            // Stereo detune: a second voice on the right with the opposite offset. It starts as a
+            // copy of the left voice, so switching it on does not click.
+            bool want_stereo = stereo_detune && k_hz != 0.0;
+            if (want_stereo && !stereo_active)
+                copy_voice();
+            stereo_active = want_stereo;
+            i32 voices = 1;
+            if (stereo_active)
+                voices = 2;
+
+            f64 short_decay = (200.0 * 12.0) / 48000.0 * pow(2.0, -8.0 * k_decay) * rate_scale;
+            decay_env = decay_env * (1.0 - short_decay * 2.0);
+
+            f64 p_harmonics = k_harmonics;
+            f64 p_timbre = apply_modulation(k_timbre, k_timbre_env, triggered, decay_env, 0.0, 0.0, 1.0);
+            f64 p_morph = apply_modulation(k_morph, k_morph_env, triggered, decay_env, 0.0, 0.0, 1.0);
+            f64 note_f = 0.0;
+            for (i32 v = 0; v < voices; ++v)
+            {
+                f64 hz = k_hz;
+                if (v == 1)
+                    hz = -k_hz;
+                f64 p_note = apply_modulation(shift_hz(note, hz), k_fm_env, triggered,
+                                              decay_env * decay_env * 48.0, 1.0, -119.0, 120.0);
+                if (v == 0)
+                    note_f = note_to_frequency(p_note, fs);
+                if (e == 1)
+                    render_waveshaping(v, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 2)
+                    render_fm(v, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 3)
+                    render_string(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else
+                    set_virtual_analog(v, p_note, p_harmonics, p_timbre, p_morph, fs);
+            }
+
+            // Each engine's output and aux gains in Plaits (voice.cc); negative: limiter first.
+            engine_out_gain = 0.8;
+            engine_aux_gain = 0.8;
+            if (e == 1)
+            {
+                engine_out_gain = 0.7;
+                engine_aux_gain = 0.6;
+            }
+            else if (e == 2)
+            {
+                engine_out_gain = 0.6;
+                engine_aux_gain = 0.6;
+            }
+            else if (e == 3)
+            {
+                engine_out_gain = -1.0;
+                engine_aux_gain = 0.8;
+            }
+
+            // ---- low-pass gate (the string engine has its own envelope: already_enveloped) ----
+            lpg_bypass = !triggered || e == 3;
+            if (!lpg_bypass)
+            {
+                f64 hf = k_colour;
+                f64 decay_tail = (20.0 * 12.0) / 48000.0 * pow(2.0, (-72.0 * k_decay + 12.0 * hf) / 12.0) * rate_scale
+                    - short_decay;
+                f64 attack = note_f * 12.0 * 2.0;
+                if (ramp_up)
+                {
+                    vactrol = vactrol + attack;
+                    if (vactrol >= 1.0)
+                    {
+                        vactrol = 1.0;
+                        ramp_up = false;
+                    }
+                }
+                f64 level = 0.0;
+                if (ramp_up)
+                    level = vactrol;
+                f64 error = level - vactrol;
+                f64 v2 = vactrol * vactrol;
+                f64 v4 = v2 * v2;
+                f64 tail = 1.0 - vactrol;
+                f64 tail_2 = tail * tail;
+                f64 coefficient = short_decay + (1.0 - v4) * decay_tail;
+                if (error > 0.0)
+                    coefficient = 0.6;
+                vactrol = vactrol + coefficient * error;
+                lpg_gain = vactrol;
+                lpg_frequency = (0.003 + 0.3 * v4 + hf * 0.04) * rate_scale;
+                lpg_hf_bleed = (tail_2 + (1.0 - tail_2) * hf) * hf * hf;
+            }
+            else
+            {
+                vactrol = 0.0;
+                ramp_up = false;
+                lpg_gain = 1.0;
+                lpg_frequency = 0.5;
+                lpg_hf_bleed = 0.0;
+            }
+            d_out_gain = (fabs(engine_out_gain) * lpg_gain - out_gain) / 12.0;
+            d_aux_gain = (fabs(engine_aux_gain) * lpg_gain - aux_gain) / 12.0;
+            // SVF, FREQUENCY_DIRTY tangent approximation, Q 0.4.
+            f64 f = fmin(lpg_frequency, 0.497);
+            svf_g = f * (3.141592653589793 + 11.583944967760011 * f * f);   // 0.3736 * pi^3
+            svf_r = 2.5;
+            svf_h = 1.0 / (1.0 + svf_r * svf_g + svf_g * svf_g);
+        }
+        i32 pos = block_pos;
+        block_pos = block_pos + 1;
+        if (block_pos >= 12)
+            block_pos = 0;
+        out_gain = out_gain + d_out_gain;
+        aux_gain = aux_gain + d_aux_gain;
+
+        f64 k_mix = clamp_f((aux_mix).f64, 0.0, 1.0);
+        f64 level = 2.0 * clamp_f((volume).f64, 0.0, 1.0);
+        run_voice(0, pos);
+        f64 left = (voice_out + (voice_aux - voice_out) * k_mix) * level;
+        f64 right = left;
+        if (stereo_active)
+        {
+            run_voice(1, pos);
+            right = (voice_out + (voice_aux - voice_out) * k_mix) * level;
+        }
+        f32<> result = 0.0;
+        result[0] = (left).f32;
+        result[1] = (right).f32;
+        out = result;
+        f32 m = (lpg_gain).f32;
+        if (lpg_bypass)
+            m = 0.0;
+        mod_out = m;
+    }
+}
