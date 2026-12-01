@@ -29,6 +29,8 @@ struct VarShape
     f64 d_slave = 0.0;
     f64 d_pw = 0.0;
     f64 d_shape = 0.0;
+    f64 phase_modulation = 0.0;
+    f64 d_pm = 0.0;
 }
 
 // VariableSawOscillator.
@@ -223,7 +225,8 @@ component atek_macro
     }
 
     value_inport i32 engine;               // 0 VA, 1 waveshaping, 2 FM, 3 string, 4 modal, 5 bass drum,
-                                           // 6 snare, 7 hi-hat, 8 swarm, 9 particle, 10 noise
+                                           // 6 snare, 7 hi-hat, 8 swarm, 9 particle, 10 noise,
+                                           // 11 VA + filter, 12 phase distortion, 13 additive, 14 grain
     audio_inport f32 semi = 0.0;           // pitch offset, -24..+24 semitones
     value_inport i32 ratio;                // 1:4 1:2 1:1 2:1 4:1 (index 2 = 1:1): octaves down/up
     audio_inport f32 detune_hz = 0.0;      // signed frequency offset in Hz, after the ratio
@@ -336,6 +339,34 @@ component atek_macro
     f64 lfo_coef = 0.0;
     NoiseState[2] noises;
     f64[12] noise_temp;
+
+    // ---- batch A engines (flat arrays: voice index, or voice * n + item) ----
+    f64[2] vcf_sub_gain;
+    f64[2] vcf_cutoff;
+    f64[2] vcf_stage2;
+    f64[2] vcf_q;
+    f64[2] vcf_gain;
+    f64[72] additive_amp;                  // voice * 36
+    f64[6] harm_phase;                     // voice * 3 + oscillator
+    f64[6] harm_frequency;
+    f64[72] harm_amp;                      // (voice * 3 + oscillator) * 12 + harmonic
+    f64[12] harm_step;
+    f64[4] gl_cp;                          // voice * 2 + grainlet
+    f64[4] gl_fp;
+    f64[4] gl_next;
+    f64[4] gl_cf;
+    f64[4] gl_ff;
+    f64[4] gl_cs;
+    f64[4] gl_cb;
+    f64[2] z_cp;
+    f64[2] z_dp;
+    f64[2] z_fp;
+    f64[2] z_next;
+    f64[2] z_cf;
+    f64[2] z_ff;
+    f64[2] z_cs;
+    f64[2] z_mode;
+    f64[4] grain_dc;
 
     // post-processing limiters (engines with a negative output gain)
     f64[2] limiter_out;
@@ -3780,6 +3811,12 @@ component atek_macro
     // Start a block: the oscillator moves to these values over the next 12 samples.
     void set_shape(i32 i, f64 master_frequency, f64 frequency, f64 pw, f64 waveshape)
     {
+        set_shape_n(i, master_frequency, frequency, pw, waveshape, 0.0, 12.0);
+    }
+
+    // Start a block of `size` samples (12, or 24 when oversampled), with a phase modulation amount.
+    void set_shape_n(i32 i, f64 master_frequency, f64 frequency, f64 pw, f64 waveshape, f64 pm_amount, f64 size)
+    {
         VarShape s = osc[i];
         f64 mf = fmin(master_frequency, 0.25);
         f64 f = fmin(frequency, 0.25);
@@ -3788,10 +3825,11 @@ component atek_macro
             p = 0.5;
         else
             p = clamp_f(p, f * 2.0, 1.0 - 2.0 * f);
-        s.d_master = (mf - s.master_frequency) / 12.0;
-        s.d_slave = (f - s.slave_frequency) / 12.0;
-        s.d_pw = (p - s.pw) / 12.0;
-        s.d_shape = (waveshape - s.waveshape) / 12.0;
+        s.d_master = (mf - s.master_frequency) / size;
+        s.d_slave = (f - s.slave_frequency) / size;
+        s.d_pw = (p - s.pw) / size;
+        s.d_shape = (waveshape - s.waveshape) / size;
+        s.d_pm = (pm_amount - s.phase_modulation) / size;
         osc[i] = s;
     }
 
@@ -3813,6 +3851,12 @@ component atek_macro
     // One sample of VariableShapeOscillator::Render<enable_sync = true, output_phase = false>.
     f64 tick_shape(i32 i)
     {
+        return tick_shape_mode(i, true, false);
+    }
+
+    // One sample of VariableShapeOscillator::Render<enable_sync, output_phase>.
+    f64 tick_shape_mode(i32 i, bool enable_sync, bool output_phase)
+    {
         VarShape s = osc[i];
         bool reset = false;
         bool transition_during_reset = false;
@@ -3824,6 +3868,7 @@ component atek_macro
         s.slave_frequency = s.slave_frequency + s.d_slave;
         s.pw = s.pw + s.d_pw;
         s.waveshape = s.waveshape + s.d_shape;
+        s.phase_modulation = s.phase_modulation + s.d_pm;
         f64 master_frequency = s.master_frequency;
         f64 slave_frequency = s.slave_frequency;
         f64 pw = s.pw;
@@ -3834,8 +3879,9 @@ component atek_macro
         f64 slope_up = 1.0 / pw;
         f64 slope_down = 1.0 / (1.0 - pw);
 
-        s.master_phase = s.master_phase + master_frequency;
-        if (s.master_phase >= 1.0)
+        if (enable_sync)
+            s.master_phase = s.master_phase + master_frequency;
+        if (enable_sync && s.master_phase >= 1.0)
         {
             s.master_phase = s.master_phase - 1.0;
             reset_time = s.master_phase / master_frequency;
@@ -3851,6 +3897,12 @@ component atek_macro
             f64 value = naive_shape(slave_phase_at_reset, pw, slope_up, slope_down, triangle_amount, square_amount);
             this_sample = this_sample - value * this_blep(reset_time);
             next_sample = next_sample - value * next_blep(reset_time);
+        }
+        else if (!enable_sync && output_phase)
+        {
+            s.master_phase = s.master_phase + master_frequency;
+            if (s.master_phase >= 1.0)
+                s.master_phase = s.master_phase - 1.0;
         }
 
         s.slave_phase = s.slave_phase + slave_frequency;
@@ -3905,6 +3957,19 @@ component atek_macro
         s.previous_pw = pw;
         s.next_sample = next_sample;
         osc[i] = s;
+        if (output_phase)
+        {
+            f64 phasor = s.master_phase;
+            if (enable_sync)
+            {
+                // Plaits: a trick to avoid discontinuities when the phase wraps around.
+                f64 w = 4.0 * (1.0 - s.master_phase) * s.master_phase;
+                this_sample = this_sample * w * (2.0 - w);
+                f64 p2 = phasor * phasor;
+                phasor = phasor + (p2 * p2 - phasor) * fabs(pw - 0.5) * 2.0;
+            }
+            return phasor + s.phase_modulation * this_sample;
+        }
         return 2.0 * this_sample - 1.0;
     }
 
@@ -4178,6 +4243,56 @@ component atek_macro
                 NoiseState clean_noise;
                 noises[v] = clean_noise;
                 clear_svfs(v, 45, 3);
+            }
+            else if (e == 0 || e == 12)
+            {
+                reset_shape_slots(v);
+                if (e == 0)
+                    osc[v * 3 + 1].master_phase = 0.25;   // VirtualAnalogEngine: auxiliary a quarter cycle ahead
+            }
+            else if (e == 11)
+            {
+                reset_shape_slots(v);
+                clear_svfs(v, 48, 2);
+                vcf_sub_gain[v] = 0.0;
+                vcf_cutoff[v] = 0.0;
+                vcf_stage2[v] = 0.0;
+                vcf_q[v] = 0.0;
+                vcf_gain[v] = 0.0;
+            }
+            else if (e == 13)
+            {
+                for (i32 i = 0; i < 36; ++i)
+                    additive_amp[v * 36 + i] = 0.0;
+                for (i32 h = 0; h < 3; ++h)
+                {
+                    harm_phase[v * 3 + h] = 0.0;
+                    harm_frequency[v * 3 + h] = 0.0;
+                    for (i32 i = 0; i < 12; ++i)
+                        harm_amp[(v * 3 + h) * 12 + i] = 0.0;
+                }
+            }
+            else if (e == 14)
+            {
+                for (i32 k = v * 2; k < v * 2 + 2; ++k)
+                {
+                    gl_cp[k] = 0.0;
+                    gl_fp[k] = 0.0;
+                    gl_next[k] = 0.0;
+                    gl_cf[k] = 0.0;
+                    gl_ff[k] = 0.0;
+                    gl_cs[k] = 0.0;
+                    gl_cb[k] = 0.0;
+                    grain_dc[k] = 0.0;
+                }
+                z_cp[v] = 0.0;
+                z_dp[v] = 0.0;
+                z_fp[v] = 0.0;
+                z_next[v] = 0.0;
+                z_cf[v] = 0.0;
+                z_ff[v] = 0.0;
+                z_cs[v] = 0.0;
+                z_mode[v] = 0.0;
             }
         }
     }
@@ -5250,6 +5365,391 @@ component atek_macro
         noises[v] = s;
     }
 
+    // ======================== batch A: VA VCF, phase distortion, additive, grain ========================
+
+    void reset_shape_slots(i32 v)
+    {
+        VarShape clean;
+        for (i32 i = 0; i < 3; ++i)
+            osc[v * 3 + i] = clean;
+    }
+
+    // ---- VirtualAnalogVCFEngine (Plaits 1.2): variable shape + sub, two SVF stages ----
+    void render_va_vcf(i32 v, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        i32 slot = v * 64 + 48;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 shape = clamp_f((p_morph - 0.25) * 2.0 + 0.5, 0.5, 1.0);
+        f64 pw = (p_morph - 0.5) * 2.0 + 0.5;
+        if (p_morph > 0.75)
+            pw = 2.5 - p_morph * 2.0;
+        pw = clamp_f(pw, 0.5, 0.98);
+        f64 sub_gain = fmax(fabs(p_morph - 0.5) - 0.3, 0.0) * 5.0;
+        set_shape_n(v * 3, 0.0, f0, pw, shape, 0.0, 12.0);
+        set_shape_n(v * 3 + 1, 0.0, f0 * 0.501, 0.5, 1.0, 0.0, 12.0);
+        for (i32 n = 0; n < 12; ++n)
+        {
+            block_out[b + n] = tick_shape_mode(v * 3, false, false);
+            block_aux[b + n] = tick_shape_mode(v * 3 + 1, false, false);
+        }
+        f64 cutoff = f0 * s2r((p_timbre - 0.2) * 120.0);
+        f64 stage2_gain = clamp_f(1.0 - (p_harmonics - 0.4) * 4.0, 0.0, 1.0);
+        f64 resonance = 2.667 * fmax(fabs(p_harmonics - 0.5) - 0.125, 0.0);
+        f64 resonance_sqr = resonance * resonance;
+        f64 q = resonance_sqr * resonance_sqr * 48.0;
+        f64 gain = clamp_f((p_harmonics - 0.7) + 0.85, 0.7 - resonance_sqr * 0.3, 1.0);
+        f64 d_sub = (sub_gain - vcf_sub_gain[v]) / 12.0;
+        f64 d_cutoff = (cutoff - vcf_cutoff[v]) / 12.0;
+        f64 d_stage2 = (stage2_gain - vcf_stage2[v]) / 12.0;
+        f64 d_q = (q - vcf_q[v]) / 12.0;
+        f64 d_gain = (gain - vcf_gain[v]) / 12.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            vcf_cutoff[v] = vcf_cutoff[v] + d_cutoff;
+            f64 c = fmin(vcf_cutoff[v], 0.25);
+            vcf_q[v] = vcf_q[v] + d_q;
+            vcf_stage2[v] = vcf_stage2[v] + d_stage2;
+            vcf_gain[v] = vcf_gain[v] + d_gain;
+            vcf_sub_gain[v] = vcf_sub_gain[v] + d_sub;
+            f64 g = tan_fast(c);
+            f64 input = soft_clip((block_out[b + n] + block_aux[b + n] * vcf_sub_gain[v]) * vcf_gain[v]);
+            svf_run(slot, input, g, 0.5 + vcf_q[v]);
+            f64 lp = soft_clip(sv_lp * vcf_gain[v]);
+            f64 hp = sv_hp;
+            svf_run(slot + 1, lp, g, 0.5 + 0.025 * vcf_q[v]);
+            lp = lp + vcf_stage2[v] * (soft_clip(sv_lp) - lp);
+            block_out[b + n] = lp;
+            block_aux[b + n] = soft_clip(hp * vcf_gain[v]);
+        }
+    }
+
+    // ---- PhaseDistortionEngine (Plaits 1.2): 2x oversampled phase output of two shape oscillators ----
+    void render_phase_distortion(i32 v, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        f64 f0 = 0.5 * note_to_frequency(note, fs);
+        f64 q = p_harmonics * 128.0;
+        i32 qi = (floor(q)).i32;
+        f64 ratio = fm_quantizer[qi] + (fm_quantizer[qi + 1] - fm_quantizer[qi]) * (q - (qi).f64);
+        f64 modulator_f = fmin(0.25, f0 * s2r(ratio));
+        f64 pw = 0.5 + p_morph * 0.49;
+        f64 amount = 8.0 * p_timbre * p_timbre * (1.0 - modulator_f * 3.8);
+        set_shape_n(v * 3, f0, modulator_f, pw, 0.0, amount, 24.0);       // shaper: synced
+        set_shape_n(v * 3 + 1, f0, modulator_f, pw, 0.0, amount, 24.0);   // modulator: free running
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 a = tick_shape_mode(v * 3, true, true);
+            f64 c = tick_shape_mode(v * 3, true, true);
+            block_out[b + n] = 0.5 * sine(a + 0.25) + 0.5 * sine(c + 0.25);
+            f64 d = tick_shape_mode(v * 3 + 1, false, true);
+            f64 e = tick_shape_mode(v * 3 + 1, false, true);
+            block_aux[b + n] = 0.5 * sine(d + 0.25) + 0.5 * sine(e + 0.25);
+        }
+    }
+
+    // ---- AdditiveEngine: 24 integer harmonics (OUT) and 8 organ harmonics (AUX) ----
+    void additive_update(i32 v, f64 centroid, f64 slope, f64 bumps, i32 base, bool organ)
+    {
+        i32 count = 24;
+        if (organ)
+            count = 8;
+        f64 nn = (count).f64 - 1.0;
+        f64 margin = (1.0 / slope - 1.0) / (1.0 + bumps);
+        f64 center = centroid * (nn + margin) - 0.5 * margin;
+        f64 total = 0.001;
+        for (i32 i = 0; i < count; ++i)
+        {
+            i32 j = i;
+            if (organ)
+                j = organ_harmonic(i);
+            f64 order = fabs((i).f64 - center) * slope;
+            f64 gain = 1.0 - order;
+            gain = gain + fabs(gain);
+            gain = gain * gain;
+            gain = gain * (1.0 + sine(0.25 + order * bumps));
+            gain = gain * gain;
+            gain = gain * gain;
+            i32 k = v * 36 + base + j;
+            additive_amp[k] = additive_amp[k] + 0.001 * (gain - additive_amp[k]);
+            total = total + additive_amp[k];
+        }
+        total = 1.0 / total;
+        for (i32 i = 0; i < count; ++i)
+        {
+            i32 j = i;
+            if (organ)
+                j = organ_harmonic(i);
+            i32 k = v * 36 + base + j;
+            additive_amp[k] = additive_amp[k] * total;
+        }
+    }
+
+    i32 organ_harmonic(i32 i)
+    {
+        // organ_harmonics = {0, 1, 2, 3, 5, 7, 9, 11}
+        if (i < 4)
+            return i;
+        return 2 * i - 3;
+    }
+
+    // HarmonicOscillator<12>::Render<first>, harmonic oscillator h of voice v (h = 0, 1, 2).
+    void harmonic_render(i32 v, i32 h, i32 first, f64 frequency, i32 amp_base, bool to_aux)
+    {
+        i32 b = v * 12;
+        i32 k = v * 3 + h;
+        f64 freq = fmin(frequency, 0.5);
+        f64 d_f = (freq - harm_frequency[k]) / 12.0;
+        for (i32 i = 0; i < 12; ++i)
+        {
+            f64 f = fmin(freq * ((first + i)).f64, 0.5);
+            harm_step[i] = (additive_amp[v * 36 + amp_base + i] * (1.0 - f * 2.0) - harm_amp[k * 12 + i]) / 12.0;
+        }
+        for (i32 n = 0; n < 12; ++n)
+        {
+            harm_frequency[k] = harm_frequency[k] + d_f;
+            harm_phase[k] = harm_phase[k] + harm_frequency[k];
+            if (harm_phase[k] >= 1.0)
+                harm_phase[k] = harm_phase[k] - 1.0;
+            f64 two_x = 2.0 * sine(harm_phase[k]);
+            f64 previous = 1.0;
+            f64 current = two_x * 0.5;
+            if (first != 1)
+            {
+                previous = sine(harm_phase[k] * ((first - 1)).f64 + 0.25);
+                current = sine(harm_phase[k] * (first).f64);
+            }
+            f64 total = 0.0;
+            for (i32 i = 0; i < 12; ++i)
+            {
+                harm_amp[k * 12 + i] = harm_amp[k * 12 + i] + harm_step[i];
+                total = total + harm_amp[k * 12 + i] * current;
+                f64 temp = current;
+                current = two_x * current - previous;
+                previous = temp;
+            }
+            if (to_aux)
+                block_aux[b + n] = total;
+            else if (first == 1)
+                block_out[b + n] = total;
+            else
+                block_out[b + n] = block_out[b + n] + total;
+        }
+    }
+
+    void render_additive(i32 v, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        f64 f0 = note_to_frequency(note, fs);
+        f64 raw_slope = (1.0 - 0.6 * p_harmonics) * p_morph;
+        f64 slope = 0.01 + 1.99 * raw_slope * raw_slope * raw_slope;
+        f64 bumps = 16.0 * p_harmonics * p_harmonics;
+        additive_update(v, p_timbre, slope, bumps, 0, false);
+        harmonic_render(v, 0, 1, f0, 0, false);
+        harmonic_render(v, 1, 13, f0, 12, false);
+        additive_update(v, p_timbre, slope, bumps, 24, true);
+        harmonic_render(v, 2, 1, f0, 24, true);
+    }
+
+    // ---- GrainEngine: two GrainletOscillators (OUT) and a ZOscillator (AUX) ----
+    f64 grain_carrier(f64 phase_in, f64 shape_in)
+    {
+        f64 shape = shape_in * 3.0;
+        i32 si = (floor(shape)).i32;
+        f64 t = 1.0 - (shape - (si).f64);
+        f64 phase = phase_in;
+        if (si == 0)
+        {
+            phase = fmin(phase * (1.0 + t * t * t * 15.0), 1.0) + 0.75;
+        }
+        else if (si == 1)
+        {
+            f64 breakpoint = 0.001 + 0.499 * t * t * t;
+            if (phase < breakpoint)
+                phase = phase * (0.5 / breakpoint);
+            else
+                phase = 0.5 + (phase - breakpoint) * 0.5 / (1.0 - breakpoint);
+            phase = phase + 0.75;
+        }
+        else
+        {
+            t = 1.0 - t;
+            phase = fmin(0.25 + phase * (0.5 + t * t * t * 14.5), 0.75);
+        }
+        return (sine(phase) + 1.0) * 0.25;
+    }
+
+    f64 grainlet(f64 carrier_phase, f64 formant_phase, f64 shape, f64 bleed)
+    {
+        return grain_carrier(carrier_phase, shape) * (sine(formant_phase) + bleed) / (1.0 + bleed);
+    }
+
+    // GrainletOscillator k (voice * 2 + oscillator) into block_out (to_aux false) or block_aux.
+    void grainlet_render(i32 k, f64 carrier_frequency, f64 formant_frequency, f64 carrier_shape, f64 carrier_bleed, i32 b, bool to_aux)
+    {
+        f64 cf = fmin(carrier_frequency, 0.125);
+        f64 ff = fmin(formant_frequency, 0.25);
+        f64 d_cf = (cf - gl_cf[k]) / 12.0;
+        f64 d_ff = (ff - gl_ff[k]) / 12.0;
+        f64 d_cs = (carrier_shape - gl_cs[k]) / 12.0;
+        f64 d_cb = (carrier_bleed - gl_cb[k]) / 12.0;
+        f64 next_sample = gl_next[k];
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 this_sample = next_sample;
+            next_sample = 0.0;
+            gl_cf[k] = gl_cf[k] + d_cf;
+            gl_ff[k] = gl_ff[k] + d_ff;
+            f64 f0 = gl_cf[k];
+            f64 f1 = gl_ff[k];
+            gl_cp[k] = gl_cp[k] + f0;
+            if (gl_cp[k] >= 1.0)
+            {
+                gl_cp[k] = gl_cp[k] - 1.0;
+                f64 reset_time = gl_cp[k] / f0;
+                // ParameterInterpolator::subsample: the value before this sample's Next(), plus a fraction
+                f64 before = grainlet(1.0, gl_fp[k] + (1.0 - reset_time) * f1,
+                                      gl_cs[k] + d_cs * (1.0 - reset_time), gl_cb[k] + d_cb * (1.0 - reset_time));
+                f64 after = grainlet(0.0, 0.0, gl_cs[k] + d_cs, gl_cb[k] + d_cb);
+                f64 discontinuity = after - before;
+                this_sample = this_sample + discontinuity * this_blep(reset_time);
+                next_sample = next_sample + discontinuity * next_blep(reset_time);
+                gl_fp[k] = reset_time * f1;
+            }
+            else
+            {
+                gl_fp[k] = gl_fp[k] + f1;
+                if (gl_fp[k] >= 1.0)
+                    gl_fp[k] = gl_fp[k] - 1.0;
+            }
+            gl_cs[k] = gl_cs[k] + d_cs;
+            gl_cb[k] = gl_cb[k] + d_cb;
+            next_sample = next_sample + grainlet(gl_cp[k], gl_fp[k], gl_cs[k], gl_cb[k]);
+            if (to_aux)
+                block_aux[b + n] = this_sample;
+            else
+                block_out[b + n] = this_sample;
+        }
+        gl_next[k] = next_sample;
+    }
+
+    f64 z_shape(f64 c, f64 d, f64 f, f64 shape_in, f64 mode)
+    {
+        f64 ramp_down = 0.5 * (1.0 + sine(0.5 * d + 0.25));
+        f64 offset = 0.001;
+        f64 phase_shift = 0.7495 - (mode - 0.33) * 0.75;
+        if (mode < 0.333)
+        {
+            offset = 1.0;
+            phase_shift = 0.25 + mode * 1.50;
+        }
+        else if (mode < 0.666)
+        {
+            offset = -sine(phase_shift);
+        }
+        f64 discontinuity = sine(f + phase_shift);
+        f64 shape = shape_in;
+        f64 contour = 0.0;
+        if (shape < 0.5)
+        {
+            shape = shape * 2.0;
+            if (c >= 0.5)
+                ramp_down = ramp_down * shape;
+            contour = 1.0 + (sine(c + 0.25) - 1.0) * shape;
+        }
+        else
+        {
+            contour = sine(c + shape * 0.5);
+        }
+        return (ramp_down * (offset + discontinuity) - offset) * contour;
+    }
+
+    void z_render(i32 v, f64 carrier_frequency, f64 formant_frequency, f64 carrier_shape, f64 mode)
+    {
+        i32 b = v * 12;
+        f64 cf = fmin(carrier_frequency, 0.125);
+        f64 ff = fmin(formant_frequency, 0.25);
+        f64 d_cf = (cf - z_cf[v]) / 12.0;
+        f64 d_ff = (ff - z_ff[v]) / 12.0;
+        f64 d_cs = (carrier_shape - z_cs[v]) / 12.0;
+        f64 d_mode = (mode - z_mode[v]) / 12.0;
+        f64 next_sample = z_next[v];
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 this_sample = next_sample;
+            next_sample = 0.0;
+            z_cf[v] = z_cf[v] + d_cf;
+            z_ff[v] = z_ff[v] + d_ff;
+            f64 f0 = z_cf[v];
+            f64 f1 = z_ff[v];
+            z_dp[v] = z_dp[v] + 2.0 * f0;
+            z_cp[v] = z_cp[v] + f0;
+            if (z_dp[v] >= 1.0)
+            {
+                z_dp[v] = z_dp[v] - 1.0;
+                f64 reset_time = z_dp[v] / (2.0 * f0);
+                f64 phase_before = 0.5;
+                f64 phase_after = 0.5;
+                if (z_cp[v] >= 1.0)
+                {
+                    phase_before = 1.0;
+                    phase_after = 0.0;
+                }
+                f64 before = z_shape(phase_before, 1.0, z_fp[v] + (1.0 - reset_time) * f1,
+                                     z_cs[v] + d_cs * (1.0 - reset_time), z_mode[v] + d_mode * (1.0 - reset_time));
+                f64 after = z_shape(phase_after, 0.0, 0.0, z_cs[v] + d_cs, z_mode[v] + d_mode);
+                f64 discontinuity = after - before;
+                this_sample = this_sample + discontinuity * this_blep(reset_time);
+                next_sample = next_sample + discontinuity * next_blep(reset_time);
+                z_fp[v] = reset_time * f1;
+                if (z_cp[v] > 1.0)
+                    z_cp[v] = z_dp[v] * 0.5;
+            }
+            else
+            {
+                z_fp[v] = z_fp[v] + f1;
+                if (z_fp[v] >= 1.0)
+                    z_fp[v] = z_fp[v] - 1.0;
+            }
+            if (z_cp[v] >= 1.0)
+                z_cp[v] = z_cp[v] - 1.0;
+            z_cs[v] = z_cs[v] + d_cs;
+            z_mode[v] = z_mode[v] + d_mode;
+            next_sample = next_sample + z_shape(z_cp[v], z_dp[v], z_fp[v], z_cs[v], z_mode[v]);
+            block_aux[b + n] = this_sample;
+        }
+        z_next[v] = next_sample;
+    }
+
+    // OnePole high-pass, state k: DC blocker of the grain engine.
+    f64 dc_block(i32 k, f64 x, f64 g)
+    {
+        f64 lp = (g * x + grain_dc[k]) / (1.0 + g);
+        grain_dc[k] = g * (x - lp) + lp;
+        return x - lp;
+    }
+
+    void render_grain(i32 v, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 f1 = note_to_frequency(24.0 + 84.0 * p_timbre, fs);
+        f64 ratio = s2r(-24.0 + 48.0 * p_harmonics);
+        f64 carrier_bleed = 0.0;
+        if (p_harmonics < 0.5)
+            carrier_bleed = 1.0 - 2.0 * p_harmonics;
+        f64 carrier_bleed_fixed = carrier_bleed * (2.0 - carrier_bleed);
+        f64 carrier_shape = 0.33 + (p_morph - 0.33) * fmax(1.0 - f0 * 24.0, 0.0);
+        grainlet_render(v * 2, f0, f1, carrier_shape, carrier_bleed_fixed, b, false);
+        grainlet_render(v * 2 + 1, f0, f1 * ratio, carrier_shape, carrier_bleed_fixed, b, true);
+        f64 g_dc = tan_dirty(0.3 * f0);
+        for (i32 n = 0; n < 12; ++n)
+            block_out[b + n] = dc_block(v * 2, block_out[b + n] + block_aux[b + n], g_dc);
+        f64 cutoff = note_to_frequency(note + 96.0 * p_timbre, fs);
+        z_render(v, f0, cutoff, p_morph, p_harmonics);
+        for (i32 n = 0; n < 12; ++n)
+            block_aux[b + n] = dc_block(v * 2 + 1, block_aux[b + n], g_dc);
+    }
+
     // Note plus a frequency offset in Hz, back in semitones.
     f64 shift_hz(f64 note, f64 hz)
     {
@@ -5386,7 +5886,7 @@ component atek_macro
 
             // Engine change: Plaits resets the engine and the post-processors' limiters.
             i32 e = engine;
-            if (e < 0 || e > 10)
+            if (e < 0 || e > 14)
                 e = 0;
             if (e != current_engine)
             {
@@ -5397,8 +5897,7 @@ component atek_macro
                     limiter_out[v] = 0.5;
                     limiter_aux[v] = 0.5;
                 }
-                if (e >= 4)
-                    reset_engine(e, fs);
+                reset_engine(e, fs);
                 current_engine = e;
             }
 
@@ -5453,6 +5952,14 @@ component atek_macro
                     render_particle(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
                 else if (e == 10)
                     render_noise(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 11)
+                    render_va_vcf(v, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 12)
+                    render_phase_distortion(v, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 13)
+                    render_additive(v, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 14)
+                    render_grain(v, p_note, p_harmonics, p_timbre, p_morph, fs);
                 else
                     set_virtual_analog(v, p_note, p_harmonics, p_timbre, p_morph, fs);
             }
@@ -5489,6 +5996,21 @@ component atek_macro
             {
                 engine_out_gain = -1.0;
                 engine_aux_gain = -1.0;
+            }
+            else if (e == 11)
+            {
+                engine_out_gain = 1.0;
+                engine_aux_gain = 1.0;
+            }
+            else if (e == 12)
+            {
+                engine_out_gain = 0.7;
+                engine_aux_gain = 0.7;
+            }
+            else if (e == 14)
+            {
+                engine_out_gain = 0.7;
+                engine_aux_gain = 0.6;
             }
 
             // ---- low-pass gate (string, modal and the drums have their own envelope: already_enveloped) ----

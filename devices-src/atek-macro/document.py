@@ -20,7 +20,8 @@ ENGINE_COLOR, LPG_COLOR, ENV_COLOR, OUT_COLOR = 1, 3, 4, 0
 # In the order of atek_macro.nitro's inputs (after note_in).
 PARAMETERS = [
     ("idx", "Engine", "ENGINE", "engine", ["Virtual Analog", "Waveshaping", "FM", "String", "Modal", "Bass Drum", "Snare", "Hi-Hat",
-      "Swarm", "Particle", "Noise"],
+      "Swarm", "Particle", "Noise",
+      "VA Filter", "Phase Distortion", "Additive", "Grain"],
      "Synthesis engine", 0),
     OscillatorPitch.SEMITONES,
     OscillatorPitch.RATIO,

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "projectId": "animatek.nitro-lab",
+  "name": "Nitro Lab",
+  "version": "0.1.0",
+  "surface": "device",
+  "target": {
+    "bitwigVersion": "6.1.7",
+    "platform": "linux-x86_64"
+  },
+  "identity": {
+    "uuid": "d505ab05-a415-5107-905e-dc6047e46d4a",
+    "creator": "Animatek",
+    "category": "Synth"
+  },
+  "presentation": {
+    "type": "instrument",
+    "description": "Nitro capacity test (not a product).",
+    "tags": "macro oscillator virtual analog waveshaping fm string karplus lpg animatek"
+  },
+  "sources": {
+    "nitro": [
+      "nitro_lab.nitro"
+    ]
+  },
+  "output": {
+    "path": "build/linux-6.1.7/Nitro Lab.bwdevice",
+    "libraryPath": "Nitro Lab.bwdevice"
+  }
+}
