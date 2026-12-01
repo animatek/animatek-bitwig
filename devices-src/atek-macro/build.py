@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile atek_macro.nitro with Bitwig's own compiler and write the ATEK Macro-Synth device.
+"""Compile atek_macro.nitro with Bitwig's own compiler and write the Atek Macro Synth device.
 
 Uses the tools of polarity's bitwig-devices-blueprint (set up as in Bitwig-Mods/CLAUDE.md).
     python build.py            # build and copy into Bitwig-Mods/build/devices (the Patchbay test folder)

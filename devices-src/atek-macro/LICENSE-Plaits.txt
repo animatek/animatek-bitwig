@@ -1,4 +1,4 @@
-ATEK Macro-Synth is a port of Plaits (Mutable Instruments) to Bitwig's Nitro language.
+Atek Macro Synth is a port of Plaits (Mutable Instruments) to Bitwig's Nitro language.
 atek_macro.nitro follows the code of plaits/dsp (engines, oscillators, voice, low-pass gate)
 and stmlib/dsp, and its lookup tables are copied from plaits/resources.cc, all from
 https://github.com/pichenettes/eurorack and https://github.com/pichenettes/stmlib,

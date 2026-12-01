@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the lookup tables ATEK Macro needs into atek_macro.nitro, between its
+"""Write the lookup tables Atek Macro Synth needs into atek_macro.nitro, between its
 BEGIN/END GENERATED TABLES markers (Nitro has no array literals: one assignment each).
 
 The values come from Plaits' resources.cc (Emilie Gillet, Mutable Instruments, MIT), read
@@ -25,6 +25,7 @@ FLOAT_TABLES = {
     "fold_2": "lut_fold_2",
     "svf_shift": "lut_svf_shift",
     "downsampler_fir": "lut_4x_downsampler_fir",
+    "stiffness": "lut_stiffness",
 }
 # lookup_table_i16_table order in Plaits; the waveshaping engine reads entries 0-4.
 WAVESHAPERS = ["lut_ws_inverse_tan", "lut_ws_inverse_sin", "lut_ws_linear", "lut_ws_bump", "lut_ws_double_bump"]

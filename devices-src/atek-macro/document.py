@@ -1,4 +1,4 @@
-"""The ATEK Macro-Synth device document: an event instrument with a Note FX chain before the engine
+"""The Atek Macro Synth device document: an event instrument with a Note FX chain before the engine
 and an FX chain after it, the same shell as ATEK303 (note in -> Note FX -> Nitro -> FX -> out).
 
 The shell helpers (proxies, chains, panel items) come from ../atek303/document.py, which has
@@ -19,18 +19,22 @@ ENGINE_COLOR, LPG_COLOR, ENV_COLOR, OUT_COLOR = 1, 3, 4, 0
 
 # In the order of atek_macro.nitro's inputs (after note_in).
 PARAMETERS = [
-    ("idx", "Engine", "ENGINE", "engine", ["Virtual Analog", "Waveshaping", "FM", "String"],
+    ("idx", "Engine", "ENGINE", "engine", ["Virtual Analog", "Waveshaping", "FM", "String", "Modal", "Bass Drum", "Snare", "Hi-Hat",
+      "Swarm", "Particle", "Noise"],
      "Synthesis engine", 0),
     OscillatorPitch.SEMITONES,
     OscillatorPitch.RATIO,
     OscillatorPitch.DETUNE,
     OscillatorPitch.STEREO_DETUNE,
     ("dec", "Harmonics", "HARMONICS", "harmonics", 0.5,
-     "VA: detune of the second oscillator. Waveshaping: waveshaper. FM: frequency ratio. String: inharmonicity"),
+     "VA: detune. Waveshaping: waveshaper. FM: ratio. String/Modal: inharmonicity. Bass drum: attack FM and "
+     "drive. Snare/Hi-hat: noise amount. Swarm: pitch spread. Particle: frequency spread. Noise: filter shape"),
     ("dec", "Timbre", "TIMBRE", "timbre", 0.5,
-     "VA: pulse width, then sync. Waveshaping: wavefolder. FM: modulation index. String: brightness"),
+     "VA: pulse width and sync. Waveshaping: wavefolder. FM: index. String/Modal: brightness. Drums: tone. "
+     "Swarm: grain density. Particle: density. Noise: clock rate"),
     ("dec", "Morph", "MORPH", "morph", 0.5,
-     "VA: saw shape. Waveshaping: waveform asymmetry. FM: feedback. String: decay"),
+     "VA: saw shape. Waveshaping: asymmetry. FM: feedback. String/Modal: decay. Drums: decay. "
+     "Swarm: grain size. Particle: resonance and diffusion. Noise: resonance"),
     ("dec", "Pitch Env", "FM_ENV", "fm_env", 0.0, "Internal envelope to pitch (up to 4 octaves)", -1.0, 1.0),
     ("dec", "Timbre Env", "TIMBRE_ENV", "timbre_env", 0.0, "Internal envelope to Timbre", -1.0, 1.0),
     ("dec", "Morph Env", "MORPH_ENV", "morph_env", 0.0, "Internal envelope to Morph", -1.0, 1.0),

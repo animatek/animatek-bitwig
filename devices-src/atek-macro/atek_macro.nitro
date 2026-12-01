@@ -1,4 +1,4 @@
-// ATEK Macro-Synth (provisional name): a macro oscillator for Bitwig, written in Nitro.
+// Atek Macro Synth (provisional name): a macro oscillator for Bitwig, written in Nitro.
 // The synthesis follows Plaits by Emilie Gillet (Mutable Instruments), MIT licence:
 // https://github.com/pichenettes/eurorack/tree/master/plaits
 // Licence and copyright notice: LICENSE-Plaits.txt, next to this file.
@@ -101,6 +101,97 @@ struct FmState
     f64 sub_fir = 0.0;
 }
 
+// AnalogBassDrum + Overdrive + SyntheticBassDrum (BassDrumEngine), one per voice.
+struct BassDrumState
+{
+    i32 pulse_remaining = 0;
+    i32 fm_pulse_remaining = 0;
+    f64 pulse = 0.0;
+    f64 pulse_height = 0.0;
+    f64 pulse_lp = 0.0;
+    f64 fm_pulse_lp = 0.0;
+    f64 retrig_pulse = 0.0;
+    f64 lp_out = 0.0;
+    f64 tone_lp = 0.0;
+    f64 sustain_gain = 0.0;
+    f64 osc_phase = 0.0;
+    f64 od_pre = 0.0;
+    f64 od_post = 0.0;
+    f64 s_f0 = 0.0;
+    f64 s_phase = 0.0;
+    f64 s_phase_noise = 0.0;
+    f64 s_fm = 0.0;
+    f64 s_fm_lp = 0.0;
+    f64 s_body_env = 0.0;
+    f64 s_body_env_lp = 0.0;
+    f64 s_transient_env = 0.0;
+    f64 s_transient_env_lp = 0.0;
+    f64 s_sustain_gain = 0.0;
+    f64 s_tone_lp = 0.0;
+    f64 click_lp = 0.0;
+    f64 click_hp = 0.0;
+    f64 noise_lp = 0.0;
+    f64 noise_hp = 0.0;
+    i32 body_pulse = 0;
+    i32 fm_pulse = 0;
+}
+
+// AnalogSnareDrum + SyntheticSnareDrum (SnareDrumEngine), one per voice.
+struct SnareState
+{
+    i32 pulse_remaining = 0;
+    f64 pulse = 0.0;
+    f64 pulse_height = 0.0;
+    f64 pulse_lp = 0.0;
+    f64 noise_envelope = 0.0;
+    f64 sustain_gain = 0.0;
+    f64 phase_0 = 0.0;
+    f64 phase_1 = 0.0;
+    f64 drum_amplitude = 0.0;
+    f64 snare_amplitude = 0.0;
+    f64 fm = 0.0;
+    f64 s_sustain_gain = 0.0;
+    i32 hold = 0;
+    f64 drum_lp = 0.0;
+    f64 snare_hp = 0.0;
+}
+
+// One HiHat of HiHatEngine (two per voice).
+struct HatState
+{
+    f64 envelope = 0.0;
+    f64 noise_clock = 0.0;
+    f64 noise_sample = 0.0;
+    f64 sustain_gain = 0.0;
+}
+
+// plaits::Oscillator for SQUARE (pw 0.5) and SAW without external FM (hi-hat ring modulation).
+struct BasicOsc
+{
+    f64 phase = 0.5;
+    f64 next_sample = 0.0;
+    bool high = true;
+    f64 frequency = 0.001;
+    f64 pw = 0.5;
+}
+
+// NoiseEngine: two ClockedNoise and the interpolated parameters.
+struct NoiseState
+{
+    f64 phase_0 = 0.0;
+    f64 sample_0 = 0.0;
+    f64 next_0 = 0.0;
+    f64 frequency_0 = 0.001;
+    f64 phase_1 = 0.0;
+    f64 sample_1 = 0.0;
+    f64 next_1 = 0.0;
+    f64 frequency_1 = 0.001;
+    f64 previous_f0 = 0.0;
+    f64 previous_f1 = 0.0;
+    f64 previous_q = 0.0;
+    f64 previous_mode = 0.0;
+}
+
 component atek_macro
 {
     // ---- notes (written by the event handler, read in process) ----
@@ -131,7 +222,8 @@ component atek_macro
         }
     }
 
-    value_inport i32 engine;               // 0 virtual analog, 1 waveshaping, 2 FM, 3 string
+    value_inport i32 engine;               // 0 VA, 1 waveshaping, 2 FM, 3 string, 4 modal, 5 bass drum,
+                                           // 6 snare, 7 hi-hat, 8 swarm, 9 particle, 10 noise
     audio_inport f32 semi = 0.0;           // pitch offset, -24..+24 semitones
     value_inport i32 ratio;                // 1:4 1:2 1:1 2:1 4:1 (index 2 = 1:1): octaves down/up
     audio_inport f32 detune_hz = 0.0;      // signed frequency offset in Hz, after the ratio
@@ -188,6 +280,62 @@ component atek_macro
     i32[2] f0_history_ptr;
     i32[2] active_string;
     f64[12] excitation;
+
+
+    // ---- phase 2 engines ----
+    // stmlib::Svf pool, voice * 64 + slot: 0 modal excitation, 1-24 modal modes, 25 bass drum
+    // resonator, 26 bass drum click, 27-31 snare modes, 32 snare noise, 33 snare (synthetic) LP,
+    // 34-35 hi-hat 1 colour and HPF, 36-37 hi-hat 2, 38-43 particles, 44 particle post filter,
+    // 45 noise LP/HP, 46-47 noise band-passes.
+    f64[128] sv1;
+    f64[128] sv2;
+    f64 sv_lp = 0.0;
+    f64 sv_bp = 0.0;
+    f64 sv_hp = 0.0;
+    f64[65] stiffness;
+    f64[24] modal_amp;
+    f64[2] modal_harmonics_lp;
+    f64[24] mode_g;
+    f64[24] mode_r;
+    f64[24] mode_h;
+    f64[24] mode_a;
+    BassDrumState[2] bds;
+    SnareState[2] sds;
+    f64[10] snare_osc;                     // voice * 5
+    HatState[4] hats;                      // voice * 2 + hat
+    f64[12] hat_square;                    // voice * 6
+    BasicOsc[12] hat_osc;                  // voice * 6
+    f64[12] hat_buf;
+    f64[12] hat_t1;
+    f64[12] hat_t2;
+    // Swarm grains, voice * 8 + grain: one array per field (GrainEnvelope, saw, sine).
+    f64[16] grain_rank;
+    f64[16] grain_from_value;
+    f64[16] grain_interval;
+    f64[16] grain_phase;
+    f64[16] grain_fm;
+    f64[16] grain_amplitude;
+    f64[16] grain_previous_size_ratio;
+    f64[16] grain_filter_coefficient;
+    f64[16] grain_saw_phase;
+    f64[16] grain_saw_next;
+    f64[16] grain_saw_frequency;
+    f64[16] grain_saw_gain;
+    f64[16] grain_sine_x;
+    f64[16] grain_sine_y;
+    f64[16] grain_sine_epsilon;
+    f64[16] grain_sine_amplitude;
+    f64[12] particle_pre;                  // voice * 6
+    f64[12] particle_g;
+    f64[12] particle_q;
+    f64[16384] diffuser;                   // voice * 8192, 12-bit values kept as integers
+    i32[2] diffuser_wp;
+    f64[2] diffuser_lp;
+    f64[2] lfo_y0;
+    f64[2] lfo_y1;
+    f64 lfo_coef = 0.0;
+    NoiseState[2] noises;
+    f64[12] noise_temp;
 
     // post-processing limiters (engines with a negative output gain)
     f64[2] limiter_out;
@@ -263,6 +411,17 @@ component atek_macro
         for (i32 i = 0; i < 6; ++i)
             string_f0[i] = 0.01;
         init_tables();
+        // Resonator mode amplitudes: CosineOscillator APPROXIMATE, Init(0.015) (stmlib).
+        f64 coef = 16.0 * 0.235 * (1.0 - 2.0 * 0.235);
+        f64 y1 = coef * 0.25;
+        f64 y0 = 0.5;
+        for (i32 i = 0; i < 24; ++i)
+        {
+            f64 temp = y0;
+            y0 = coef * y0 - y1;
+            y1 = temp;
+            modal_amp[i] = (temp + 0.5) * 0.25;
+        }
     }
 
     void init_tables()
@@ -1691,6 +1850,71 @@ component atek_macro
         downsampler_fir[1] = 0.09297315;
         downsampler_fir[2] = 0.16712938;
         downsampler_fir[3] = 0.21547332;
+        stiffness[0] = -0.0625;
+        stiffness[1] = -0.05859375;
+        stiffness[2] = -0.0546875;
+        stiffness[3] = -0.05078125;
+        stiffness[4] = -0.046875;
+        stiffness[5] = -0.04296875;
+        stiffness[6] = -0.0390625;
+        stiffness[7] = -0.03515625;
+        stiffness[8] = -0.03125;
+        stiffness[9] = -0.02734375;
+        stiffness[10] = -0.0234375;
+        stiffness[11] = -0.01953125;
+        stiffness[12] = -0.015625;
+        stiffness[13] = -0.01171875;
+        stiffness[14] = -0.0078125;
+        stiffness[15] = -0.00390625;
+        stiffness[16] = 0.0;
+        stiffness[17] = 0.0;
+        stiffness[18] = 0.0;
+        stiffness[19] = 0.0;
+        stiffness[20] = 0.001009582073;
+        stiffness[21] = 0.002416076364;
+        stiffness[22] = 0.004002252878;
+        stiffness[23] = 0.00579106635;
+        stiffness[24] = 0.007808404022;
+        stiffness[25] = 0.01008346028;
+        stiffness[26] = 0.01264915914;
+        stiffness[27] = 0.01554263074;
+        stiffness[28] = 0.01880574864;
+        stiffness[29] = 0.02248573583;
+        stiffness[30] = 0.02663584813;
+        stiffness[31] = 0.03131614488;
+        stiffness[32] = 0.03659435812;
+        stiffness[33] = 0.04254687278;
+        stiffness[34] = 0.0492598321;
+        stiffness[35] = 0.05683038428;
+        stiffness[36] = 0.06536808837;
+        stiffness[37] = 0.07499649981;
+        stiffness[38] = 0.08585495846;
+        stiffness[39] = 0.09810060511;
+        stiffness[40] = 0.1119106556;
+        stiffness[41] = 0.1274849653;
+        stiffness[42] = 0.1450489216;
+        stiffness[43] = 0.1648567056;
+        stiffness[44] = 0.1871949702;
+        stiffness[45] = 0.2123869891;
+        stiffness[46] = 0.2407973346;
+        stiffness[47] = 0.2728371538;
+        stiffness[48] = 0.3089701187;
+        stiffness[49] = 0.349719136;
+        stiffness[50] = 0.395673915;
+        stiffness[51] = 0.4474995013;
+        stiffness[52] = 0.5059459012;
+        stiffness[53] = 0.5718589358;
+        stiffness[54] = 0.6461924814;
+        stiffness[55] = 0.7300222738;
+        stiffness[56] = 0.8245614757;
+        stiffness[57] = 0.931178234;
+        stiffness[58] = 1.000037649;
+        stiffness[59] = 1.005639154;
+        stiffness[60] = 1.048005353;
+        stiffness[61] = 1.183990632;
+        stiffness[62] = 1.457101344;
+        stiffness[63] = 2.0;
+        stiffness[64] = 2.0;
         waveshapers[0] = -0.999969482421875;
         waveshapers[1] = -0.820068359375;
         waveshapers[2] = -0.760528564453125;
@@ -3455,7 +3679,15 @@ component atek_macro
         }
     }
 
-    // stmlib::Limiter, pre-gain 1 (Plaits' engines with a negative output gain).
+    // Plaits' post-processor: a negative engine gain is the limiter's pre-gain, then gain 1.
+    f64 post_gain(f64 gain)
+    {
+        if (gain < 0.0)
+            return 1.0;
+        return gain;
+    }
+
+    // stmlib::Limiter on a sample already multiplied by its pre-gain.
     f64 limit(i32 v, f64 x, bool aux)
     {
         f64 peak = limiter_out[v];
@@ -3788,6 +4020,1236 @@ component atek_macro
         d_saw_gain[v] = (sw_gain * 0.5 * norm - saw_gain[v]) / 12.0;
     }
 
+    // ======================== phase 2: modal, drums, swarm, particle, noise ========================
+
+    f64 s2r(f64 semitones)
+    {
+        return pow(2.0, semitones / 12.0);
+    }
+
+    f64 trunc_f(f64 x)
+    {
+        if (x >= 0.0)
+            return floor(x);
+        return -floor(-x);
+    }
+
+    // stmlib::OnePole::tan approximations (FREQUENCY_DIRTY, FAST, ACCURATE).
+    f64 tan_dirty(f64 f)
+    {
+        return f * (3.141592653589793 + 11.583944967760011 * f * f);
+    }
+
+    f64 tan_fast(f64 f)
+    {
+        f64 f2 = f * f;
+        return f * (3.141592653589793 + f2 * (10.10804619777774 + f2 * 55.7873885363568));
+    }
+
+    f64 tan_accurate(f64 f)
+    {
+        f64 f2 = f * f;
+        return f * (3.141592653589793 + f2 * (10.335365726254286 + f2 * (40.820700047742335
+            + f2 * (161.2053128630401 + f2 * (86.46203784414405 + f2 * 2799.8834755104845)))));
+    }
+
+    f64 soft_clip(f64 x)
+    {
+        if (x < -3.0)
+            return -1.0;
+        if (x > 3.0)
+            return 1.0;
+        return x * (27.0 + x * x) / (27.0 + 9.0 * x * x);
+    }
+
+    // One sample of the stmlib::Svf in pool slot k, with g = tan(f), q: sets sv_lp, sv_bp, sv_hp.
+    void svf_run(i32 k, f64 x, f64 g, f64 q)
+    {
+        f64 r = 1.0 / q;
+        f64 h = 1.0 / (1.0 + r * g + g * g);
+        f64 hp = (x - r * sv1[k] - g * sv1[k] - sv2[k]) * h;
+        f64 bp = g * hp + sv1[k];
+        sv1[k] = g * hp + bp;
+        f64 lp = g * bp + sv2[k];
+        sv2[k] = g * bp + lp;
+        sv_lp = lp;
+        sv_bp = bp;
+        sv_hp = hp;
+    }
+
+    void clear_svfs(i32 v, i32 first, i32 count)
+    {
+        for (i32 i = 0; i < count; ++i)
+        {
+            sv1[v * 64 + first + i] = 0.0;
+            sv2[v * 64 + first + i] = 0.0;
+        }
+    }
+
+    // Start an engine from Plaits' Init state, on both voices.
+    void reset_engine(i32 e, f64 fs)
+    {
+        for (i32 v = 0; v < 2; ++v)
+        {
+            if (e == 4)
+                clear_svfs(v, 0, 25);
+            else if (e == 5)
+            {
+                BassDrumState clean_bd;
+                bds[v] = clean_bd;
+                clear_svfs(v, 25, 2);
+            }
+            else if (e == 6)
+            {
+                SnareState clean_sd;
+                sds[v] = clean_sd;
+                for (i32 i = 0; i < 5; ++i)
+                    snare_osc[v * 5 + i] = 0.0;
+                clear_svfs(v, 27, 7);
+            }
+            else if (e == 7)
+            {
+                HatState clean_hat;
+                BasicOsc clean_osc;
+                hats[v * 2] = clean_hat;
+                hats[v * 2 + 1] = clean_hat;
+                for (i32 i = 0; i < 6; ++i)
+                {
+                    hat_square[v * 6 + i] = 0.0;
+                    hat_osc[v * 6 + i] = clean_osc;
+                }
+                clear_svfs(v, 34, 4);
+            }
+            else if (e == 8)
+            {
+                for (i32 i = 0; i < 8; ++i)
+                {
+                    i32 k = v * 8 + i;
+                    grain_from_value[k] = 0.0;
+                    grain_interval[k] = 1.0;
+                    grain_phase[k] = 1.0;
+                    grain_fm[k] = 0.0;
+                    grain_amplitude[k] = 0.5;
+                    grain_previous_size_ratio[k] = 0.0;
+                    grain_filter_coefficient[k] = 0.0;
+                    grain_saw_phase[k] = 0.0;
+                    grain_saw_next[k] = 0.0;
+                    grain_saw_frequency[k] = 0.01;
+                    grain_saw_gain[k] = 0.0;
+                    grain_sine_x[k] = 1.0;
+                    grain_sine_y[k] = 0.0;
+                    grain_sine_epsilon[k] = 0.0;
+                    grain_sine_amplitude[k] = 0.0;
+                    grain_rank[k] = ((i).f64 - 3.0) / 3.0;   // Plaits: (i - n) / n, n = (8 - 1) / 2 = 3
+                }
+            }
+            else if (e == 9)
+            {
+                for (i32 i = 0; i < 6; ++i)
+                {
+                    particle_pre[v * 6 + i] = 0.0;
+                    particle_g[v * 6 + i] = tan_dirty(0.01);   // stmlib::Svf::Init: f 0.01, Q 100
+                    particle_q[v * 6 + i] = 100.0;
+                }
+                for (i32 i = 0; i < 8192; ++i)
+                    diffuser[v * 8192 + i] = 0.0;
+                diffuser_wp[v] = 0;
+                diffuser_lp[v] = 0.0;
+                clear_svfs(v, 38, 7);
+                // CosineOscillator APPROXIMATE at 0.3 Hz * 32 (the FxEngine LFO).
+                f64 f = 0.3 / fs * 32.0 - 0.25;
+                f64 sign = -16.0;
+                if (f < 0.0)
+                {
+                    f = -f;
+                    sign = 16.0;
+                }
+                else if (f > 0.5)
+                {
+                    f = f - 0.5;
+                    sign = 16.0;
+                }
+                lfo_coef = sign * f * (1.0 - 2.0 * f);
+                lfo_y1[v] = lfo_coef * 0.25;
+                lfo_y0[v] = 0.5;
+            }
+            else if (e == 10)
+            {
+                NoiseState clean_noise;
+                noises[v] = clean_noise;
+                clear_svfs(v, 45, 3);
+            }
+        }
+    }
+
+    // ---- modal (ModalEngine, ModalVoice, Resonator with 24 modes) ----
+    void render_modal(i32 v, bool trigger, bool sustain, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        i32 base = v * 64;
+        modal_harmonics_lp[v] = modal_harmonics_lp[v] + 0.01 * (p_harmonics - modal_harmonics_lp[v]);
+        f64 structure = modal_harmonics_lp[v];
+        f64 f0 = note_to_frequency(note, fs);
+        f64 accent = 0.8;
+        f64 brightness = p_timbre;
+        f64 damping = p_morph;
+        f64 density = brightness * brightness;
+        brightness = brightness + 0.25 * accent * (1.0 - brightness);
+        damping = damping + 0.25 * accent * (1.0 - damping);
+        f64 excitation_range = 60.0;
+        f64 f = 2.0 * f0;
+        f64 q = 1.5;
+        if (sustain)
+        {
+            excitation_range = 36.0;
+            f = 4.0 * f0;
+            q = 0.7;
+        }
+        f64 cutoff = fmin(f * s2r((brightness * (2.0 - brightness) - 0.5) * excitation_range), 0.499);
+        for (i32 n = 0; n < 12; ++n)
+            excitation[n] = 0.0;
+        if (sustain)
+        {
+            f64 dust_f = 0.00005 + 0.99995 * density * density;
+            for (i32 n = 0; n < 12; ++n)
+            {
+                f64 u = random_float();
+                f64 dust = 0.0;
+                if (u < dust_f)
+                    dust = u / dust_f;
+                excitation[n] = dust * (4.0 - dust_f * 3.0) * accent;
+            }
+        }
+        else if (trigger)
+        {
+            f64 amplitude = (0.12 + 0.08 * accent) * (1.0 - damping * 0.5);
+            excitation[0] = amplitude * s2r(cutoff * cutoff * 24.0) / cutoff;
+        }
+        f64 g_exc = tan_fast(cutoff);
+        for (i32 n = 0; n < 12; ++n)
+        {
+            svf_run(base, excitation[n], g_exc, q);
+            excitation[n] = sv_lp;
+            block_aux[b + n] = sv_lp;
+        }
+
+        f64 position = structure * 64.0;
+        i32 si = (floor(position)).i32;
+        f64 stiff = stiffness[si] + (stiffness[si + 1] - stiffness[si]) * (position - (si).f64);
+        // NthHarmonicCompensation(3, stiffness)
+        f64 stretch_factor = 1.0;
+        f64 st = stiff;
+        for (i32 i = 0; i < 2; ++i)
+        {
+            stretch_factor = stretch_factor + st;
+            if (st < 0.0)
+                st = st * 0.93;
+            else
+                st = st * 0.98;
+        }
+        f0 = f0 / stretch_factor;
+        f64 harmonic = f0;
+        f64 stretch = 1.0;
+        f64 q_sqrt = s2r(damping * 79.7);
+        f64 mode_q = 500.0 * q_sqrt * q_sqrt;
+        brightness = brightness * (1.0 - structure * 0.3);
+        brightness = brightness * (1.0 - damping * 0.3);
+        f64 q_loss = brightness * (2.0 - brightness) * 0.85 + 0.15;
+        for (i32 i = 0; i < 24; ++i)
+        {
+            f64 mode_frequency = fmin(harmonic * stretch, 0.499);
+            mode_g[i] = tan_fast(mode_frequency);
+            mode_r[i] = 1.0 + mode_frequency * mode_q;
+            mode_a[i] = modal_amp[i] * (1.0 - mode_frequency * 2.0);
+            stretch = stretch + stiff;
+            if (stiff < 0.0)
+                stiff = stiff * 0.93;
+            else
+                stiff = stiff * 0.98;
+            harmonic = harmonic + f0;
+            mode_q = mode_q * q_loss;
+        }
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 s = 0.0;
+            for (i32 i = 0; i < 24; ++i)
+            {
+                svf_run(base + 1 + i, excitation[n], mode_g[i], mode_r[i]);
+                s = s + mode_a[i] * sv_bp;
+            }
+            block_out[b + n] = s;
+        }
+    }
+
+    // ---- bass drum (AnalogBassDrum + Overdrive to OUT, SyntheticBassDrum to AUX) ----
+    f64 diode(f64 x)
+    {
+        if (x >= 0.0)
+            return x;
+        f64 y = x * 2.0;
+        return 0.7 * y / (1.0 + fabs(y));
+    }
+
+    f64 distorted_sine_bd(f64 phase_in, f64 phase_noise, f64 dirtiness)
+    {
+        f64 phase = phase_in + phase_noise * dirtiness;
+        phase = phase - trunc_f(phase);
+        f64 triangle = (1.0 - phase) * 4.0 - 1.0;
+        if (phase < 0.5)
+            triangle = phase * 4.0 - 1.0;
+        f64 s = 2.0 * triangle / (1.0 + fabs(triangle));
+        f64 clean = sine(phase + 0.75);
+        return s + (1.0 - dirtiness) * (clean - s);
+    }
+
+    f64 transistor_vca(f64 x, f64 gain)
+    {
+        f64 s = (x - 0.6) * gain;
+        return 3.0 * s / (2.0 + fabs(s)) + gain * 0.3;
+    }
+
+    void render_bass_drum(i32 v, bool trigger, bool sustain, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        BassDrumState s = bds[v];
+        i32 b = v * 12;
+        i32 slot = v * 64 + 25;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 accent = 0.8;
+        f64 attack_fm_amount = fmin(p_harmonics * 4.0, 1.0);
+        f64 self_fm_amount = clamp_f(p_harmonics * 4.0 - 1.0, 0.0, 1.0);
+        f64 drive = fmax(p_harmonics * 2.0 - 1.0, 0.0) * fmax(1.0 - 16.0 * f0, 0.0);
+        i32 trigger_duration = (floor(1.0e-3 * fs)).i32;
+        i32 fm_duration = (floor(6.0e-3 * fs)).i32;
+        f64 pulse_decay_time = 0.2e-3 * fs;
+        f64 pulse_filter_time = 0.1e-3 * fs;
+        f64 retrig_duration = 0.05 * fs;
+        f64 scale = 0.001 / f0;
+        f64 q = 1500.0 * s2r(p_morph * 80.0);
+        f64 tone_f = fmin(4.0 * f0 * s2r(p_timbre * 108.0), 1.0);
+        f64 exciter_leak = 0.08 * (p_timbre + 0.25);
+        if (trigger)
+        {
+            s.pulse_remaining = trigger_duration;
+            s.fm_pulse_remaining = fm_duration;
+            s.pulse_height = 3.0 + 7.0 * accent;
+            s.lp_out = 0.0;
+        }
+        f64 d_sustain = (accent * p_morph - s.sustain_gain) / 12.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 pulse = 0.0;
+            if (s.pulse_remaining > 0)
+            {
+                s.pulse_remaining = s.pulse_remaining - 1;
+                pulse = s.pulse_height - 1.0;
+                if (s.pulse_remaining > 0)
+                    pulse = s.pulse_height;
+                s.pulse = pulse;
+            }
+            else
+            {
+                s.pulse = s.pulse * (1.0 - 1.0 / pulse_decay_time);
+                pulse = s.pulse;
+            }
+            if (sustain)
+                pulse = 0.0;
+            s.pulse_lp = s.pulse_lp + (1.0 / pulse_filter_time) * (pulse - s.pulse_lp);
+            pulse = diode((pulse - s.pulse_lp) + pulse * 0.044);
+            f64 fm_pulse = 0.0;
+            if (s.fm_pulse_remaining > 0)
+            {
+                s.fm_pulse_remaining = s.fm_pulse_remaining - 1;
+                fm_pulse = 1.0;
+                s.retrig_pulse = -0.8;
+                if (s.fm_pulse_remaining > 0)
+                    s.retrig_pulse = 0.0;
+            }
+            else
+            {
+                s.retrig_pulse = s.retrig_pulse * (1.0 - 1.0 / retrig_duration);
+            }
+            if (sustain)
+                fm_pulse = 0.0;
+            s.fm_pulse_lp = s.fm_pulse_lp + (1.0 / pulse_filter_time) * (fm_pulse - s.fm_pulse_lp);
+            f64 punch = 0.7 + diode(10.0 * s.lp_out - 1.0);
+            f64 f = clamp_f(f0 * (1.0 + s.fm_pulse_lp * 1.7 * attack_fm_amount + punch * 0.08 * self_fm_amount), 0.0, 0.4);
+            f64 resonator_out = 0.0;
+            if (sustain)
+            {
+                s.sustain_gain = s.sustain_gain + d_sustain;
+                s.osc_phase = s.osc_phase + fmin(f, 0.5);
+                if (s.osc_phase >= 1.0)
+                    s.osc_phase = s.osc_phase - 1.0;
+                resonator_out = s.sustain_gain * sine(s.osc_phase);
+                s.lp_out = s.sustain_gain * sine(s.osc_phase + 0.25);
+            }
+            else
+            {
+                svf_run(slot, (pulse - s.retrig_pulse * 0.2) * scale, tan_dirty(f), 1.0 + q * f);
+                resonator_out = sv_bp;
+                s.lp_out = sv_lp;
+            }
+            s.tone_lp = s.tone_lp + tone_f * (pulse * exciter_leak + resonator_out - s.tone_lp);
+            block_out[b + n] = s.tone_lp;
+        }
+        // Overdrive
+        f64 d = 0.5 + 0.5 * drive;
+        f64 d2 = d * d;
+        f64 pre_a = d * 0.5;
+        f64 pre_b = d2 * d2 * d * 24.0;
+        f64 pre = pre_a + (pre_b - pre_a) * d2;
+        f64 squashed = d * (2.0 - d);
+        f64 post = 1.0 / soft_clip(0.33 + squashed * (pre - 0.33));
+        f64 d_pre = (pre - s.od_pre) / 12.0;
+        f64 d_post = (post - s.od_post) / 12.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            s.od_pre = s.od_pre + d_pre;
+            s.od_post = s.od_post + d_post;
+            block_out[b + n] = soft_clip(s.od_pre * block_out[b + n]) * s.od_post;
+        }
+
+        // SyntheticBassDrum
+        f64 dirtiness = 0.4 - 0.25 * p_morph * p_morph;
+        if (sustain)
+            dirtiness = p_harmonics;
+        f64 fm_envelope_amount = fmin(p_harmonics * 2.0, 1.0);
+        f64 fm_envelope_decay = fmax(p_harmonics * 2.0 - 1.0, 0.0);
+        f64 decay = p_morph * p_morph;
+        fm_envelope_decay = fm_envelope_decay * fm_envelope_decay;
+        f64 d_f0 = (f0 - s.s_f0) / 12.0;
+        dirtiness = dirtiness * fmax(1.0 - 8.0 * f0, 0.0);
+        f64 fm_decay = 1.0 - 1.0 / (0.008 * (1.0 + fm_envelope_decay * 4.0) * fs);
+        f64 body_env_decay = 1.0 - 1.0 / (0.02 * fs) * s2r(-decay * 60.0);
+        f64 transient_env_decay = 1.0 - 1.0 / (0.005 * fs);
+        f64 transient_level = p_timbre;
+        if (trigger)
+        {
+            s.s_fm = 1.0;
+            s.s_body_env = 0.3 + 0.7 * accent;
+            s.s_transient_env = s.s_body_env;
+            s.body_pulse = (floor(fs * 0.001)).i32;
+            s.fm_pulse = (floor(fs * 0.0013)).i32;
+        }
+        f64 d_s_sustain = (accent * decay - s.s_sustain_gain) / 12.0;
+        f64 g_click = tan_fast(5000.0 / fs);
+        for (i32 n = 0; n < 12; ++n)
+        {
+            s.s_phase_noise = s.s_phase_noise + 0.002 * (random_float() - 0.5 - s.s_phase_noise);
+            f64 mix = 0.0;
+            if (sustain)
+            {
+                s.s_f0 = s.s_f0 + d_f0;
+                s.s_phase = s.s_phase + s.s_f0;
+                if (s.s_phase >= 1.0)
+                    s.s_phase = s.s_phase - 1.0;
+                f64 body = distorted_sine_bd(s.s_phase, s.s_phase_noise, dirtiness);
+                s.s_sustain_gain = s.s_sustain_gain + d_s_sustain;
+                mix = mix - transistor_vca(body, s.s_sustain_gain);
+            }
+            else
+            {
+                if (s.fm_pulse > 0)
+                {
+                    s.fm_pulse = s.fm_pulse - 1;
+                    s.s_phase = 0.25;
+                }
+                else
+                {
+                    s.s_fm = s.s_fm * fm_decay;
+                    f64 fm = 1.0 + fm_envelope_amount * 3.5 * s.s_fm_lp;
+                    s.s_f0 = s.s_f0 + d_f0;
+                    s.s_phase = s.s_phase + fmin(s.s_f0 * fm, 0.5);
+                    if (s.s_phase >= 1.0)
+                        s.s_phase = s.s_phase - 1.0;
+                }
+                if (s.body_pulse > 0)
+                {
+                    s.body_pulse = s.body_pulse - 1;
+                }
+                else
+                {
+                    s.s_body_env = s.s_body_env * body_env_decay;
+                    s.s_transient_env = s.s_transient_env * transient_env_decay;
+                }
+                s.s_body_env_lp = s.s_body_env_lp + 0.1 * (s.s_body_env - s.s_body_env_lp);
+                s.s_transient_env_lp = s.s_transient_env_lp + 0.1 * (s.s_transient_env - s.s_transient_env_lp);
+                s.s_fm_lp = s.s_fm_lp + 0.1 * (s.s_fm - s.s_fm_lp);
+                f64 body = distorted_sine_bd(s.s_phase, s.s_phase_noise, dirtiness);
+                // SyntheticBassDrumClick
+                f64 click_in = 1.0;
+                if (s.body_pulse > 0)
+                    click_in = 0.0;
+                f64 error = click_in - s.click_lp;
+                if (error > 0.0)
+                    s.click_lp = s.click_lp + 0.5 * error;
+                else
+                    s.click_lp = s.click_lp + 0.1 * error;
+                s.click_hp = s.click_hp + 0.04 * (s.click_lp - s.click_hp);
+                svf_run(slot + 1, s.click_lp - s.click_hp, g_click, 2.0);
+                f64 click = sv_lp;
+                // SyntheticBassDrumAttackNoise
+                f64 noise_sample = random_float();
+                s.noise_lp = s.noise_lp + 0.05 * (noise_sample - s.noise_lp);
+                s.noise_hp = s.noise_hp + 0.005 * (s.noise_lp - s.noise_hp);
+                f64 transient = click + s.noise_lp - s.noise_hp;
+                mix = mix - transistor_vca(body, s.s_body_env_lp);
+                mix = mix - transient * s.s_transient_env_lp * transient_level;
+            }
+            s.s_tone_lp = s.s_tone_lp + tone_f * (mix - s.s_tone_lp);
+            block_aux[b + n] = s.s_tone_lp;
+        }
+        bds[v] = s;
+    }
+
+    // ---- snare (AnalogSnareDrum to OUT, SyntheticSnareDrum to AUX) ----
+    f64 distorted_sine_sd(f64 phase)
+    {
+        f64 triangle = (1.0 - phase) * 4.0 - 1.3;
+        if (phase < 0.5)
+            triangle = phase * 4.0 - 1.3;
+        return 2.0 * triangle / (1.0 + fabs(triangle));
+    }
+
+    void render_snare(i32 v, bool trigger, bool sustain, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        SnareState s = sds[v];
+        i32 b = v * 12;
+        i32 slot = v * 64 + 27;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 accent = 0.8;
+        f64 decay_xt = p_morph * (1.0 + p_morph * (p_morph - 1.0));
+        i32 trigger_duration = (floor(1.0e-3 * fs)).i32;
+        f64 pulse_decay_time = 0.1e-3 * fs;
+        f64 q = 2000.0 * s2r(decay_xt * 84.0);
+        f64 noise_envelope_decay = 1.0 - 0.0017 * s2r(-p_morph * (50.0 + p_harmonics * 10.0));
+        f64 exciter_leak = p_harmonics * (2.0 - p_harmonics) * 0.1;
+        f64 snappy = clamp_f(p_harmonics * 1.1 - 0.05, 0.0, 1.0);
+        if (trigger)
+        {
+            s.pulse_remaining = trigger_duration;
+            s.pulse_height = 3.0 + 7.0 * accent;
+            s.noise_envelope = 2.0;
+        }
+        f64[5] ratios;
+        ratios[0] = 1.0;
+        ratios[1] = 2.0;
+        ratios[2] = 3.18;
+        ratios[3] = 4.16;
+        ratios[4] = 5.62;
+        f64[5] f;
+        f64[5] g;
+        f64[5] mq;
+        f64[5] gain;
+        for (i32 i = 0; i < 5; ++i)
+        {
+            f[i] = fmin(f0 * ratios[i], 0.499);
+            g[i] = tan_fast(f[i]);
+            mq[i] = 1.0 + f[i] * q * 0.25;
+            if (i == 0)
+                mq[i] = 1.0 + f[i] * q;
+            gain[i] = 0.0;
+        }
+        f64 tone = p_timbre;
+        if (tone < 0.666667)
+        {
+            tone = tone * 1.5;
+            gain[0] = 1.5 + (1.0 - tone) * (1.0 - tone) * 4.5;
+            gain[1] = 2.0 * tone + 0.15;
+        }
+        else
+        {
+            tone = (tone - 0.666667) * 3.0;
+            gain[0] = 1.5 - tone * 0.5;
+            gain[1] = 2.15 - tone * 0.7;
+            for (i32 i = 2; i < 5; ++i)
+            {
+                gain[i] = tone;
+                tone = tone * tone;
+            }
+        }
+        f64 f_noise = clamp_f(f0 * 16.0, 0.0, 0.499);
+        f64 g_noise = tan_fast(f_noise);
+        f64 d_sustain = (accent * p_morph - s.sustain_gain) / 12.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 pulse = 0.0;
+            if (s.pulse_remaining > 0)
+            {
+                s.pulse_remaining = s.pulse_remaining - 1;
+                pulse = s.pulse_height - 1.0;
+                if (s.pulse_remaining > 0)
+                    pulse = s.pulse_height;
+                s.pulse = pulse;
+            }
+            else
+            {
+                s.pulse = s.pulse * (1.0 - 1.0 / pulse_decay_time);
+                pulse = s.pulse;
+            }
+            s.sustain_gain = s.sustain_gain + d_sustain;
+            f64 sustain_value = s.sustain_gain;
+            s.pulse_lp = s.pulse_lp + 0.75 * (pulse - s.pulse_lp);
+            f64 shell = 0.0;
+            for (i32 i = 0; i < 5; ++i)
+            {
+                f64 exc = 0.026 * pulse;
+                if (i == 0)
+                    exc = (pulse - s.pulse_lp) + 0.006 * pulse;
+                f64 value = 0.0;
+                if (sustain)
+                {
+                    i32 k = v * 5 + i;
+                    snare_osc[k] = snare_osc[k] + fmin(f[i], 0.5);
+                    if (snare_osc[k] >= 1.0)
+                        snare_osc[k] = snare_osc[k] - 1.0;
+                    value = sine(snare_osc[k]) * sustain_value * 0.25;
+                }
+                else
+                {
+                    svf_run(slot + i, exc, g[i], mq[i]);
+                    value = sv_bp + exc * exciter_leak;
+                }
+                shell = shell + gain[i] * value;
+            }
+            shell = soft_clip(shell);
+            f64 noise = 2.0 * random_float() - 1.0;
+            if (noise < 0.0)
+                noise = 0.0;
+            s.noise_envelope = s.noise_envelope * noise_envelope_decay;
+            f64 level = s.noise_envelope;
+            if (sustain)
+                level = sustain_value;
+            noise = noise * level * snappy * 2.0;
+            svf_run(slot + 5, noise, g_noise, 1.0 + f_noise * 1.5);
+            block_out[b + n] = sv_bp + shell * (1.0 - snappy);
+        }
+
+        // SyntheticSnareDrum
+        f64 fm_amount = p_timbre * p_timbre;
+        f64 drum_decay = 1.0 - 1.0 / (0.015 * fs) * s2r(-decay_xt * 72.0 - fm_amount * 12.0 + p_harmonics * 7.0);
+        f64 snare_decay = 1.0 - 1.0 / (0.01 * fs) * s2r(-p_morph * 60.0 - p_harmonics * 7.0);
+        f64 fm_decay = 1.0 - 1.0 / (0.007 * fs);
+        f64 drum_level = sqrt(1.0 - snappy);
+        f64 snare_level = sqrt(snappy);
+        f64 g_snare_hp = tan_fast(fmin(10.0 * f0, 0.5));
+        f64 g_snare_lp = tan_fast(fmin(35.0 * f0, 0.5));
+        f64 g_drum_lp = tan_fast(3.0 * f0);
+        if (trigger)
+        {
+            s.snare_amplitude = 0.3 + 0.7 * accent;
+            s.drum_amplitude = s.snare_amplitude;
+            s.fm = 1.0;
+            s.phase_0 = 0.0;
+            s.phase_1 = 0.0;
+            s.hold = (floor((0.04 + p_morph * 0.03) * fs)).i32;
+        }
+        f64 d_s_sustain = (accent * p_morph - s.s_sustain_gain) / 12.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            if (sustain)
+            {
+                s.s_sustain_gain = s.s_sustain_gain + d_s_sustain;
+                s.snare_amplitude = s.s_sustain_gain;
+                s.drum_amplitude = s.snare_amplitude;
+                s.fm = 0.0;
+            }
+            else
+            {
+                // Plaits: while (size--) ... !(size & 1), size being the samples still to go.
+                if (s.drum_amplitude > 0.03 || ((11 - n) % 2) == 0)
+                    s.drum_amplitude = s.drum_amplitude * drum_decay;
+                if (s.hold > 0)
+                    s.hold = s.hold - 1;
+                else
+                    s.snare_amplitude = s.snare_amplitude * snare_decay;
+                s.fm = s.fm * fm_decay;
+            }
+            f64 reset_noise_amount = clamp_f((0.125 - f0) * 8.0, 0.0, 1.0);
+            reset_noise_amount = reset_noise_amount * reset_noise_amount * fm_amount;
+            f64 reset_noise = 2.0;
+            if (s.phase_0 > 0.5)
+                reset_noise = reset_noise - 2.0;
+            if (s.phase_1 > 0.5)
+                reset_noise = reset_noise - 2.0;
+            reset_noise = reset_noise * reset_noise_amount * 0.025;
+            f64 fr = f0 * (1.0 + fm_amount * (4.0 * s.fm));
+            s.phase_0 = s.phase_0 + fr;
+            s.phase_1 = s.phase_1 + fr * 1.47;
+            if (reset_noise_amount > 0.1)
+            {
+                if (s.phase_0 >= 1.0 + reset_noise)
+                    s.phase_0 = 1.0 - s.phase_0;
+                if (s.phase_1 >= 1.0 + reset_noise)
+                    s.phase_1 = 1.0 - s.phase_1;
+            }
+            else
+            {
+                if (s.phase_0 >= 1.0)
+                    s.phase_0 = s.phase_0 - 1.0;
+                if (s.phase_1 >= 1.0)
+                    s.phase_1 = s.phase_1 - 1.0;
+            }
+            f64 drum = -0.1 + distorted_sine_sd(s.phase_0) * 0.60 + distorted_sine_sd(s.phase_1) * 0.25;
+            drum = drum * s.drum_amplitude * drum_level;
+            // OnePole low-pass
+            f64 drum_out = (g_drum_lp * drum + s.drum_lp) / (1.0 + g_drum_lp);
+            s.drum_lp = g_drum_lp * (drum - drum_out) + drum_out;
+            f64 noise = random_float();
+            svf_run(slot + 6, noise, g_snare_lp, 0.5 + 2.0 * snappy);
+            f64 lp_in = sv_lp;
+            // OnePole high-pass
+            f64 hp_lp = (g_snare_hp * lp_in + s.snare_hp) / (1.0 + g_snare_hp);
+            s.snare_hp = g_snare_hp * (lp_in - hp_lp) + hp_lp;
+            f64 snare = (lp_in - hp_lp + 0.1) * (s.snare_amplitude + s.fm) * snare_level;
+            block_aux[b + n] = snare + drum_out;
+        }
+        sds[v] = s;
+    }
+
+    // ---- hi-hat (two HiHats: square noise + swing VCA to OUT, ring modulation + linear VCA to AUX) ----
+    void render_basic_osc(i32 k, bool saw, f64 frequency)
+    {
+        BasicOsc o = hat_osc[k];
+        f64 f_target = clamp_f(frequency, 0.000001, 0.25);
+        f64 pw_target = clamp_f(0.5, f_target * 2.0, 1.0 - 2.0 * f_target);
+        f64 d_f = (f_target - o.frequency) / 12.0;
+        f64 d_pw = (pw_target - o.pw) / 12.0;
+        f64 next_sample = o.next_sample;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 this_sample = next_sample;
+            next_sample = 0.0;
+            o.frequency = o.frequency + d_f;
+            o.pw = o.pw + d_pw;
+            f64 f = o.frequency;
+            f64 pw = o.pw;
+            o.phase = o.phase + f;
+            if (saw)
+            {
+                if (o.phase >= 1.0)
+                {
+                    o.phase = o.phase - 1.0;
+                    f64 t = o.phase / f;
+                    this_sample = this_sample - this_blep(t);
+                    next_sample = next_sample - next_blep(t);
+                }
+                next_sample = next_sample + o.phase;
+                hat_t2[n] = 2.0 * this_sample - 1.0;
+            }
+            else
+            {
+                if (o.high != (o.phase >= pw))
+                {
+                    f64 t = (o.phase - pw) / f;
+                    this_sample = this_sample + this_blep(t);
+                    next_sample = next_sample + next_blep(t);
+                    o.high = o.phase >= pw;
+                }
+                if (o.phase >= 1.0)
+                {
+                    o.phase = o.phase - 1.0;
+                    f64 t = o.phase / f;
+                    this_sample = this_sample - this_blep(t);
+                    next_sample = next_sample - next_blep(t);
+                    o.high = false;
+                }
+                if (o.phase >= pw)
+                    next_sample = next_sample + 1.0;
+                hat_t1[n] = 2.0 * this_sample - 1.0;
+            }
+        }
+        o.next_sample = next_sample;
+        hat_osc[k] = o;
+    }
+
+    void render_hi_hat(i32 v, bool trigger, bool sustain, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 accent = 0.8;
+        f64 envelope_decay = 1.0 - 0.003 * s2r(-p_morph * 84.0);
+        f64 cut_decay = 1.0 - 0.0025 * s2r(-p_morph * 36.0);
+        f64 f2 = 2.0 * f0;
+        f64 cutoff = clamp_f(150.0 / fs * s2r(p_timbre * 72.0), 0.0, 16000.0 / fs);
+        f64 g_cut = tan_accurate(cutoff);
+        f64 noisiness = p_harmonics * p_harmonics;
+        f64 noise_f = clamp_f(f0 * (16.0 + 16.0 * (1.0 - noisiness)), 0.0, 0.5);
+        for (i32 k = 0; k < 2; ++k)
+        {
+            HatState h = hats[v * 2 + k];
+            i32 slot = v * 64 + 34 + 2 * k;
+            if (trigger)
+                h.envelope = (1.5 + 0.5 * (1.0 - p_morph)) * (0.3 + 0.7 * accent);
+            if (k == 0)
+            {
+                // SquareNoise: six square waves, summed (phase >= 0.5 is uint32 phase >> 31)
+                f64[6] sq_ratio;
+                sq_ratio[0] = 1.0;
+                sq_ratio[1] = 1.304;
+                sq_ratio[2] = 1.466;
+                sq_ratio[3] = 1.787;
+                sq_ratio[4] = 1.932;
+                sq_ratio[5] = 2.536;
+                for (i32 n = 0; n < 12; ++n)
+                {
+                    f64 count = 0.0;
+                    for (i32 i = 0; i < 6; ++i)
+                    {
+                        i32 j = v * 6 + i;
+                        hat_square[j] = fract_f(hat_square[j] + fmin(f2 * sq_ratio[i], 0.499));
+                        if (hat_square[j] >= 0.5)
+                            count = count + 1.0;
+                    }
+                    hat_buf[n] = 0.33 * count - 1.0;
+                }
+            }
+            else
+            {
+                // RingModNoise: three square x saw pairs
+                f64 ratio = f2 / (0.01 + f2);
+                for (i32 n = 0; n < 12; ++n)
+                    hat_buf[n] = 0.0;
+                for (i32 i = 0; i < 3; ++i)
+                {
+                    f64 fa = 200.0;
+                    f64 fb = 7530.0;
+                    if (i == 1)
+                    {
+                        fa = 510.0;
+                        fb = 8075.0;
+                    }
+                    else if (i == 2)
+                    {
+                        fa = 730.0;
+                        fb = 10500.0;
+                    }
+                    render_basic_osc(v * 6 + 2 * i, false, fa / fs * ratio);
+                    render_basic_osc(v * 6 + 2 * i + 1, true, fb / fs * ratio);
+                    for (i32 n = 0; n < 12; ++n)
+                        hat_buf[n] = hat_buf[n] + hat_t1[n] * hat_t2[n];
+                }
+            }
+            f64 colour_q = 1.0;
+            if (k == 0)
+                colour_q = 3.0 + 3.0 * p_timbre;
+            for (i32 n = 0; n < 12; ++n)
+            {
+                svf_run(slot, hat_buf[n], g_cut, colour_q);
+                hat_buf[n] = sv_bp;
+            }
+            for (i32 n = 0; n < 12; ++n)
+            {
+                h.noise_clock = h.noise_clock + noise_f;
+                if (h.noise_clock >= 1.0)
+                {
+                    h.noise_clock = h.noise_clock - 1.0;
+                    h.noise_sample = random_float() - 0.5;
+                }
+                hat_buf[n] = hat_buf[n] + noisiness * (h.noise_sample - hat_buf[n]);
+            }
+            f64 d_sustain = (accent * p_morph - h.sustain_gain) / 12.0;
+            for (i32 n = 0; n < 12; ++n)
+            {
+                if (k == 0 || h.envelope > 0.5)
+                    h.envelope = h.envelope * envelope_decay;
+                else
+                    h.envelope = h.envelope * cut_decay;
+                f64 gain = h.envelope;
+                if (sustain)
+                {
+                    h.sustain_gain = h.sustain_gain + d_sustain;
+                    gain = h.sustain_gain;
+                }
+                f64 x = hat_buf[n];
+                if (k == 0)
+                {
+                    if (x > 0.0)
+                        x = x * 4.0;
+                    else
+                        x = x * 0.1;
+                    x = x / (1.0 + fabs(x));
+                    hat_buf[n] = (x + 0.1) * gain;
+                }
+                else
+                {
+                    hat_buf[n] = x * gain;
+                }
+            }
+            for (i32 n = 0; n < 12; ++n)
+            {
+                svf_run(slot + 1, hat_buf[n], g_cut, 0.5);
+                if (k == 0)
+                    block_out[b + n] = sv_hp;
+                else
+                    block_aux[b + n] = sv_hp;
+            }
+            hats[v * 2 + k] = h;
+        }
+    }
+
+    // ---- swarm (8 grains: saw to OUT, sine to AUX) ----
+    void render_swarm(i32 v, bool trigger, bool sustain, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 density = note_to_frequency(p_timbre * 120.0, fs) * 0.025 * 12.0;
+        f64 spread = p_harmonics * p_harmonics * p_harmonics;
+        f64 size_ratio = 0.25 * s2r((1.0 - p_morph) * 84.0);
+        bool burst_mode = !sustain;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            block_out[b + n] = 0.0;
+            block_aux[b + n] = 0.0;
+        }
+        for (i32 i = 0; i < 8; ++i)
+        {
+            i32 k = v * 8 + i;
+            // GrainEnvelope::Step
+            bool randomize = false;
+            if (trigger)
+            {
+                grain_phase[k] = 0.5;
+                grain_fm[k] = 16.0;
+                randomize = true;
+            }
+            else
+            {
+                grain_phase[k] = grain_phase[k] + density * grain_fm[k];
+                if (grain_phase[k] >= 1.0)
+                {
+                    grain_phase[k] = grain_phase[k] - floor(grain_phase[k]);
+                    randomize = true;
+                }
+            }
+            if (randomize)
+            {
+                grain_from_value[k] = grain_from_value[k] + grain_interval[k];
+                grain_interval[k] = random_float() - grain_from_value[k];
+                if (burst_mode)
+                    grain_fm[k] = grain_fm[k] * (0.8 + 0.2 * random_float());
+                else
+                    grain_fm[k] = 0.5 + 1.5 * random_float();
+            }
+            // GrainEnvelope::amplitude
+            f64 target = 1.0;
+            if (size_ratio >= 1.0)
+            {
+                f64 ph = clamp_f((grain_phase[k] - 0.5) * size_ratio, -1.0, 1.0);
+                target = 0.5 * (sine(0.5 * ph + 1.25) + 1.0);
+            }
+            if ((size_ratio >= 1.0) != (grain_previous_size_ratio[k] >= 1.0))
+                grain_filter_coefficient[k] = 0.5;
+            grain_filter_coefficient[k] = grain_filter_coefficient[k] * 0.95;
+            grain_previous_size_ratio[k] = size_ratio;
+            grain_amplitude[k] = grain_amplitude[k] + (0.5 - grain_filter_coefficient[k]) * (target - grain_amplitude[k]);
+            f64 amplitude = grain_amplitude[k] * 0.125;
+            f64 expo = grain_from_value[k];
+            if (size_ratio < 1.0)
+                expo = 2.0 * (grain_from_value[k] + grain_interval[k] * grain_phase[k]) - 1.0;
+            f64 f = f0 * s2r(48.0 * expo * spread * grain_rank[k]);
+            f = f * (1.0 + grain_rank[k] * (grain_rank[k] + 0.01) * spread * 0.25);
+            // AdditiveSawOscillator
+            f64 d_f = (fmin(f, 0.25) - grain_saw_frequency[k]) / 12.0;
+            f64 d_gain = (amplitude - grain_saw_gain[k]) / 12.0;
+            f64 next_sample = grain_saw_next[k];
+            for (i32 n = 0; n < 12; ++n)
+            {
+                f64 this_sample = next_sample;
+                next_sample = 0.0;
+                grain_saw_frequency[k] = grain_saw_frequency[k] + d_f;
+                grain_saw_phase[k] = grain_saw_phase[k] + grain_saw_frequency[k];
+                if (grain_saw_phase[k] >= 1.0)
+                {
+                    grain_saw_phase[k] = grain_saw_phase[k] - 1.0;
+                    f64 t = grain_saw_phase[k] / grain_saw_frequency[k];
+                    this_sample = this_sample - this_blep(t);
+                    next_sample = next_sample - next_blep(t);
+                }
+                next_sample = next_sample + grain_saw_phase[k];
+                grain_saw_gain[k] = grain_saw_gain[k] + d_gain;
+                block_out[b + n] = block_out[b + n] + (2.0 * this_sample - 1.0) * grain_saw_gain[k];
+            }
+            grain_saw_next[k] = next_sample;
+            // FastSineOscillator, additive
+            f64 fq = f;
+            f64 a = amplitude;
+            if (fq >= 0.25)
+            {
+                fq = 0.25;
+                a = 0.0;
+            }
+            else
+            {
+                a = a * (1.0 - fq * 4.0);
+            }
+            f64 f_pi = fq * 3.141592653589793;
+            f64 epsilon = f_pi * (2.0 - 0.32 * f_pi * f_pi);
+            f64 d_eps = (epsilon - grain_sine_epsilon[k]) / 12.0;
+            f64 d_amp = (a - grain_sine_amplitude[k]) / 12.0;
+            f64 norm = grain_sine_x[k] * grain_sine_x[k] + grain_sine_y[k] * grain_sine_y[k];
+            if (norm <= 0.5 || norm >= 2.0)
+            {
+                f64 scale = 1.0 / sqrt(norm);
+                grain_sine_x[k] = grain_sine_x[k] * scale;
+                grain_sine_y[k] = grain_sine_y[k] * scale;
+            }
+            for (i32 n = 0; n < 12; ++n)
+            {
+                grain_sine_epsilon[k] = grain_sine_epsilon[k] + d_eps;
+                grain_sine_x[k] = grain_sine_x[k] + grain_sine_epsilon[k] * grain_sine_y[k];
+                grain_sine_y[k] = grain_sine_y[k] - grain_sine_epsilon[k] * grain_sine_x[k];
+                grain_sine_amplitude[k] = grain_sine_amplitude[k] + d_amp;
+                block_aux[b + n] = block_aux[b + n] + grain_sine_amplitude[k] * grain_sine_x[k];
+            }
+            size_ratio = size_ratio * 0.97;
+        }
+    }
+
+    // ---- particle (6 particles, post filter and Diffuser) ----
+    f64 compress_12(f64 x)
+    {
+        return clamp_f(trunc_f(x * 4096.0), -32768.0, 32767.0);
+    }
+
+    void render_particle(i32 v, bool trigger, bool sustain, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        i32 slot = v * 64 + 38;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 density_sqrt = note_to_frequency(60.0 + p_timbre * p_timbre * 72.0, fs);
+        f64 density = density_sqrt * density_sqrt / 6.0;
+        f64 gain = 1.0 / density;
+        f64 q_semitones = 0.0;
+        if (p_morph >= 0.5)
+            q_semitones = (p_morph - 0.5) * 120.0;
+        f64 q_sqrt = s2r(q_semitones);
+        f64 q = 0.5 + q_sqrt * q_sqrt;
+        f64 spread = 48.0 * p_harmonics * p_harmonics;
+        f64 raw_diffusion_sqrt = 2.0 * fabs(p_morph - 0.5);
+        f64 diffusion = 0.0;
+        if (p_morph < 0.5)
+            diffusion = raw_diffusion_sqrt * raw_diffusion_sqrt;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            block_out[b + n] = 0.0;
+            block_aux[b + n] = 0.0;
+        }
+        for (i32 p = 0; p < 6; ++p)
+        {
+            f64 u = random_float();
+            if (trigger)
+                u = density;
+            bool can_randomize = true;
+            for (i32 n = 0; n < 12; ++n)
+            {
+                f64 s = 0.0;
+                if (u <= density)
+                {
+                    s = u * gain;
+                    if (can_randomize)
+                    {
+                        f64 u2 = 2.0 * random_float() - 1.0;
+                        f64 f = fmin(s2r(spread * u2) * f0, 0.25);
+                        particle_pre[v * 6 + p] = 0.5 / sqrt(q * f * sqrt(density));
+                        particle_g[v * 6 + p] = tan_dirty(f);
+                        particle_q[v * 6 + p] = q;
+                        can_randomize = false;
+                    }
+                }
+                block_aux[b + n] = block_aux[b + n] + s;
+                svf_run(slot + p, particle_pre[v * 6 + p] * s, particle_g[v * 6 + p], particle_q[v * 6 + p]);
+                block_out[b + n] = block_out[b + n] + sv_bp;
+                u = random_float();
+            }
+        }
+        f64 g_post = tan_dirty(fmin(f0, 0.49));
+        for (i32 n = 0; n < 12; ++n)
+        {
+            svf_run(slot + 6, block_out[b + n], g_post, 0.5);
+            block_out[b + n] = sv_lp;
+        }
+        diffuse(v, 0.8 * diffusion * diffusion, 0.5 * diffusion + 0.25);
+    }
+
+    // FxEngine<8192, FORMAT_12_BIT> running the Diffuser program on block_out of voice v.
+    f64 fx_read(i32 v, i32 wp, i32 index)
+    {
+        return diffuser[v * 8192 + (wp + index) % 8192] / 4096.0;
+    }
+
+    void fx_write(i32 v, i32 wp, i32 index, f64 value)
+    {
+        diffuser[v * 8192 + (wp + index) % 8192] = compress_12(value);
+    }
+
+    void diffuse(i32 v, f64 amount, f64 rt)
+    {
+        i32 b = v * 12;
+        f64 kap = 0.625;
+        f64 klp = 0.75;
+        f64 lp = diffuser_lp[v];
+        for (i32 n = 0; n < 12; ++n)
+        {
+            i32 wp = diffuser_wp[v] - 1;
+            if (wp < 0)
+                wp = wp + 8192;
+            diffuser_wp[v] = wp;
+            f64 lfo = lfo_y1[v] + 0.5;
+            if (wp % 32 == 0)
+            {
+                f64 temp = lfo_y0[v];
+                lfo_y0[v] = lfo_coef * lfo_y0[v] - lfo_y1[v];
+                lfo_y1[v] = temp;
+                lfo = temp + 0.5;
+            }
+            f64 acc = block_out[b + n];
+            f64 previous = 0.0;
+            // ap1 (base 0, length 126), ap2 (127, 180), ap3 (308, 269)
+            previous = fx_read(v, wp, 125);
+            acc = acc + previous * kap;
+            fx_write(v, wp, 0, acc);
+            acc = acc * -kap + previous;
+            previous = fx_read(v, wp, 127 + 179);
+            acc = acc + previous * kap;
+            fx_write(v, wp, 127, acc);
+            acc = acc * -kap + previous;
+            previous = fx_read(v, wp, 308 + 268);
+            acc = acc + previous * kap;
+            fx_write(v, wp, 308, acc);
+            acc = acc * -kap + previous;
+            // ap4 (578, 444), interpolated at 400 + 43 * LFO
+            f64 offset = 400.0 + 43.0 * lfo;
+            i32 oi = (floor(offset)).i32;
+            f64 a4 = fx_read(v, wp, oi + 578);
+            previous = a4 + (fx_read(v, wp, oi + 579) - a4) * (offset - (oi).f64);
+            acc = acc + previous * kap;
+            fx_write(v, wp, 578, acc);
+            acc = acc * -kap + previous;
+            // del (4688, 3411), interpolated at 3070 + 340 * LFO
+            offset = 3070.0 + 340.0 * lfo;
+            oi = (floor(offset)).i32;
+            f64 ad = fx_read(v, wp, oi + 4688);
+            previous = ad + (fx_read(v, wp, oi + 4689) - ad) * (offset - (oi).f64);
+            acc = acc + previous * rt;
+            lp = lp + klp * (acc - lp);
+            acc = lp;
+            // dapa (1023, 1653), dapb (2677, 2010)
+            previous = fx_read(v, wp, 1023 + 1652);
+            acc = acc + previous * -kap;
+            fx_write(v, wp, 1023, acc);
+            acc = acc * kap + previous;
+            previous = fx_read(v, wp, 2677 + 2009);
+            acc = acc + previous * kap;
+            fx_write(v, wp, 2677, acc);
+            acc = acc * -kap + previous;
+            fx_write(v, wp, 4688, acc);
+            f64 wet = acc * 2.0;
+            block_out[b + n] = block_out[b + n] + amount * (wet - block_out[b + n]);
+        }
+        diffuser_lp[v] = lp;
+    }
+
+    // ---- noise (two ClockedNoise, LP->HP filter to OUT, two band-passes to AUX) ----
+    void render_noise(i32 v, bool trigger, bool sustain, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        NoiseState s = noises[v];
+        i32 b = v * 12;
+        i32 slot = v * 64 + 45;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 f1 = note_to_frequency(note + p_harmonics * 48.0 - 24.0, fs);
+        f64 clock_lowest_note = -24.0;
+        if (sustain)
+            clock_lowest_note = 0.0;
+        f64 clock_f = note_to_frequency(p_timbre * (128.0 - clock_lowest_note) + clock_lowest_note, fs);
+        f64 q = 0.5 * s2r(p_morph * 120.0);
+        // ClockedNoise 0 into block_aux, 1 into noise_temp
+        for (i32 c = 0; c < 2; ++c)
+        {
+            f64 phase = s.phase_0;
+            f64 sample = s.sample_0;
+            f64 next_sample = s.next_0;
+            f64 frequency = s.frequency_0;
+            f64 target = clamp_f(clock_f, 0.0, 1.0);
+            if (c == 1)
+            {
+                phase = s.phase_1;
+                sample = s.sample_1;
+                next_sample = s.next_1;
+                frequency = s.frequency_1;
+                target = clamp_f(clock_f * f1 / f0, 0.0, 1.0);
+            }
+            f64 d_f = (target - frequency) / 12.0;
+            if (trigger)
+                phase = 1.0;
+            for (i32 n = 0; n < 12; ++n)
+            {
+                f64 this_sample = next_sample;
+                next_sample = 0.0;
+                frequency = frequency + d_f;
+                f64 raw_sample = random_float() * 2.0 - 1.0;
+                f64 raw_amount = clamp_f(4.0 * (frequency - 0.25), 0.0, 1.0);
+                phase = phase + frequency;
+                if (phase >= 1.0)
+                {
+                    phase = phase - 1.0;
+                    f64 t = phase / frequency;
+                    f64 discontinuity = raw_sample - sample;
+                    this_sample = this_sample + discontinuity * this_blep(t);
+                    next_sample = next_sample + discontinuity * next_blep(t);
+                    sample = raw_sample;
+                }
+                next_sample = next_sample + sample;
+                f64 value = this_sample + raw_amount * (raw_sample - this_sample);
+                if (c == 0)
+                    block_aux[b + n] = value;
+                else
+                    noise_temp[n] = value;
+            }
+            if (c == 0)
+            {
+                s.phase_0 = phase;
+                s.sample_0 = sample;
+                s.next_0 = next_sample;
+                s.frequency_0 = frequency;
+            }
+            else
+            {
+                s.phase_1 = phase;
+                s.sample_1 = sample;
+                s.next_1 = next_sample;
+                s.frequency_1 = frequency;
+            }
+        }
+        f64 d0 = (f0 - s.previous_f0) / 12.0;
+        f64 d1 = (f1 - s.previous_f1) / 12.0;
+        f64 dq = (q - s.previous_q) / 12.0;
+        f64 dm = (p_harmonics - s.previous_mode) / 12.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            s.previous_f0 = s.previous_f0 + d0;
+            s.previous_f1 = s.previous_f1 + d1;
+            s.previous_q = s.previous_q + dq;
+            s.previous_mode = s.previous_mode + dm;
+            f64 qq = s.previous_q;
+            f64 mode = s.previous_mode;
+            f64 gain = 1.0 / sqrt((0.5 + qq) * 40.0 * s.previous_f0);
+            f64 g0 = tan_accurate(s.previous_f0);
+            f64 input_1 = block_aux[b + n] * gain;
+            f64 input_2 = noise_temp[n] * gain;
+            svf_run(slot, input_1, g0, qq);
+            f64 hp_gain = fmin(-mode * 2.0 + 1.0, 0.0);
+            f64 bp_gain = 1.0 - 2.0 * fabs(mode - 0.5);
+            f64 lp_gain = fmax(1.0 - mode * 2.0, 0.0);
+            block_out[b + n] = hp_gain * sv_hp + bp_gain * sv_bp + lp_gain * sv_lp;
+            svf_run(slot + 1, input_1, g0, qq);
+            f64 band_0 = sv_bp;
+            svf_run(slot + 2, input_2, tan_accurate(s.previous_f1), qq);
+            block_aux[b + n] = band_0 + sv_bp;
+        }
+        noises[v] = s;
+    }
+
     // Note plus a frequency offset in Hz, back in semitones.
     f64 shift_hz(f64 note, f64 hz)
     {
@@ -3862,13 +5324,13 @@ component atek_macro
         f64 o = out_value;
         f64 a = aux_value;
         if (engine_out_gain < 0.0)
-            o = limit(v, o, false);
+            o = limit(v, o * -engine_out_gain, false);
         if (engine_aux_gain < 0.0)
-            a = limit(v, a, true);
+            a = limit(v, a * -engine_aux_gain, true);
         if (lpg_bypass)
         {
-            o = o * fabs(engine_out_gain);
-            a = a * fabs(engine_aux_gain);
+            o = o * post_gain(engine_out_gain);
+            a = a * post_gain(engine_aux_gain);
         }
         else
         {
@@ -3924,7 +5386,7 @@ component atek_macro
 
             // Engine change: Plaits resets the engine and the post-processors' limiters.
             i32 e = engine;
-            if (e < 0 || e > 3)
+            if (e < 0 || e > 10)
                 e = 0;
             if (e != current_engine)
             {
@@ -3935,6 +5397,8 @@ component atek_macro
                     limiter_out[v] = 0.5;
                     limiter_aux[v] = 0.5;
                 }
+                if (e >= 4)
+                    reset_engine(e, fs);
                 current_engine = e;
             }
 
@@ -3975,6 +5439,20 @@ component atek_macro
                     render_fm(v, p_note, p_harmonics, p_timbre, p_morph, fs);
                 else if (e == 3)
                     render_string(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 4)
+                    render_modal(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 5)
+                    render_bass_drum(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 6)
+                    render_snare(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 7)
+                    render_hi_hat(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 8)
+                    render_swarm(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 9)
+                    render_particle(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 10)
+                    render_noise(v, triggered && rising_edge, !triggered, p_note, p_harmonics, p_timbre, p_morph, fs);
                 else
                     set_virtual_analog(v, p_note, p_harmonics, p_timbre, p_morph, fs);
             }
@@ -3992,14 +5470,29 @@ component atek_macro
                 engine_out_gain = 0.6;
                 engine_aux_gain = 0.6;
             }
-            else if (e == 3)
+            else if (e == 3 || e == 4)
             {
                 engine_out_gain = -1.0;
                 engine_aux_gain = 0.8;
             }
+            else if (e == 8)
+            {
+                engine_out_gain = -3.0;
+                engine_aux_gain = 1.0;
+            }
+            else if (e == 9)
+            {
+                engine_out_gain = -2.0;
+                engine_aux_gain = 1.0;
+            }
+            else if (e == 10)
+            {
+                engine_out_gain = -1.0;
+                engine_aux_gain = -1.0;
+            }
 
-            // ---- low-pass gate (the string engine has its own envelope: already_enveloped) ----
-            lpg_bypass = !triggered || e == 3;
+            // ---- low-pass gate (string, modal and the drums have their own envelope: already_enveloped) ----
+            lpg_bypass = !triggered || (e >= 3 && e <= 7);
             if (!lpg_bypass)
             {
                 f64 hf = k_colour;
@@ -4039,8 +5532,8 @@ component atek_macro
                 lpg_frequency = 0.5;
                 lpg_hf_bleed = 0.0;
             }
-            d_out_gain = (fabs(engine_out_gain) * lpg_gain - out_gain) / 12.0;
-            d_aux_gain = (fabs(engine_aux_gain) * lpg_gain - aux_gain) / 12.0;
+            d_out_gain = (post_gain(engine_out_gain) * lpg_gain - out_gain) / 12.0;
+            d_aux_gain = (post_gain(engine_aux_gain) * lpg_gain - aux_gain) / 12.0;
             // SVF, FREQUENCY_DIRTY tangent approximation, Q 0.4.
             f64 f = fmin(lpg_frequency, 0.497);
             svf_g = f * (3.141592653589793 + 11.583944967760011 * f * f);   // 0.3736 * pi^3

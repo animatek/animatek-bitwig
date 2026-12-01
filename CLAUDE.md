@@ -77,6 +77,17 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   sale `f32` y choca con `f64`: escribirla ya calculada; salida estereo con `out = s;` (no
   `<s, s>`); la velocidad de la nota es `note_in.v` (0-1); campos de `NoteEvent`: `type`,
   `channel`, `key`, `v`; constantes `NOTE_ON`, `NOTE_OFF`, `NOTE_CHOKE`. `f64` y arrays van bien.
+  Mas trampas (ATEK Macro-Synth, 2026-12-01): `range` es palabra reservada; no hay literales de
+  array (`{1.0, 2.0}`), las tablas se rellenan en `init` (miles de asignaciones compilan bien); un
+  **array grande de structs** (`Grain[16]`, 16 campos) pasa el analisis pero en Bitwig da basura
+  (ruido): estados de muchas instancias en arrays planos, un `f64[N]` por campo. Los arrays de
+  structs se inicializan copiando una instancia limpia (los elementos no toman los valores por
+  defecto del struct). Un instrumento que nunca ha recibido una nota duerme: para renderizar una
+  prueba por el Agent Bridge hace falta un clip con nota.
+- **Agent Bridge (Polarity) en Linux:** su release es solo de Windows; `python tools/agent_bridge_linux.py`
+  lo recompila para la 6.1.7 de Linux y lo instala en Patchbay (rehacer tras cada actualizacion del
+  launcher). MCP de usuario `bitwig-agent-bridge`, endpoint en `~/.config/bml/mods/agent-bridge/endpoint.json`.
+  Sirve para probar devices sin tocar Bitwig: parametros, pistas, clips, render offline y transporte.
 - **Panel y cadenas (probado en Bitwig, 2026-11-27):** secciones = `grid_panel_item` anidado con
   `border_style 1` y coordenadas relativas; `brightness 3` sale negro, `0` da fondo de device.
   Cadena anidada = `nested_device_chain_slot` (587) con entradas [audio, notas]; su salida 0 es
