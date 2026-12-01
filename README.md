@@ -22,7 +22,21 @@ Copy the theme's folder (for example `themes/animatek`) into the `components/` f
 
 ## Devices
 
-`devices/` will hold `.bwdevice`, `.bwmodulator` and `.bwmodule` presets. Nothing yet.
+| Device | Type | What it does |
+|---|---|---|
+| [ATEK303](devices/ATEK303.bwdevice) | Instrument | Monophonic acid bass synth with velocity accents and slide on overlapping notes. |
+
+ATEK303 is a preview built for Bitwig Studio 6.1.7 on Linux. It requires Patchbay's **Framework: Nitro Devices**.
+
+### Install ATEK303 with Patchbay Launcher
+
+1. In **Sources → Active**, add `animatek/animatek-bitwig` as a **Devices** source with the folder `devices`. If you already added the repository for the theme, add a second entry for Devices.
+2. With Bitwig closed, open **Devices**, refresh the list, tick **ATEK303**, and click **Download ticked**.
+3. Start Bitwig 6.1.7 from Patchbay and search for **ATEK303** in Bitwig's device browser.
+
+### Install ATEK303 by hand
+
+Download [ATEK303.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303.bwdevice) into a folder listed in Patchbay's **Tools → Device Folders**. Start Bitwig from Patchbay.
 
 ## Mods
 
@@ -31,6 +45,8 @@ Copy the theme's folder (for example `themes/animatek`) into the `components/` f
 ## For contributors
 
 Each theme's `.bte` is generated: edit its `generar.py` and run `./instalar.sh`, which writes the `.bte` and copies the theme into the active Patchbay of Patchbay Launcher. Nothing from Bitwig (its jar, decompiled code or Patchbay's maps) goes into this repository.
+
+To rebuild ATEK303, use the toolchain described in [CLAUDE.md](CLAUDE.md) and run `python devices-src/atek303/build.py --no-install`. The output is `devices-src/atek303/build/linux-6.1.7/ATEK303.bwdevice`. Copy the verified build into `devices/` when updating the Launcher catalogue.
 
 ## License
 
