@@ -25,6 +25,7 @@
   #stage { position: relative; background: var(--device); border-radius: 8px; user-select: none; }
   #stage.grid { background-image: radial-gradient(#3A4152 1px, transparent 1px); }
   .section { position: absolute; background: var(--section); border: 1px solid var(--border); border-radius: 6px; }
+  .section.module-panel { background: transparent; border: 0; border-radius: inherit; outline: none; }
   .item { position: absolute; display: flex; align-items: center; justify-content: center; cursor: grab; }
   .item:hover, .section:hover { outline: 1px dashed #5A6478; }
   .selected { outline: 2px solid var(--sel) !important; z-index: 5; }
@@ -38,20 +39,25 @@
   .field.box { background: #0A0D12; border-radius: 3px; }
   .buttons { gap: 2px; font-size: calc(var(--z) * 1.9px); }
   .buttons span { flex: 1; text-align: center; padding: 2px 0; }
-  .buttons.underline span.on { border-bottom: 2px solid #E5484D; color: #E5484D; }
-  .buttons.box span { background: #10141C; } .buttons.box span.on { background: #E5484D; }
+  .buttons.underline span.on { border-bottom: 2px solid var(--control-color); color: var(--control-color); }
+  .buttons.box span { background: #10141C; } .buttons.box span.on { background: var(--control-color); }
   .toggle { font-size: calc(var(--z) * 2px); color: var(--text); }
-  .chain { background: #232936; border: 1px solid var(--border); border-top: 2px solid #E5484D; border-radius: 4px;
+  .chain { background: #232936; border: 1px solid var(--border); border-top: 2px solid var(--control-color); border-radius: 4px;
            font-weight: 700; font-size: calc(var(--z) * 2.1px); }
   .drawing { border: 1px dashed #4A5160; }
+  .module-panel .drawing { border: 0; }
+  .port-dot { width: calc(var(--z) * 1.65px); height: calc(var(--z) * 1.65px);
+              border: 2px solid currentColor; border-radius: 50%; }
+  .item-checkbox { display: flex; align-items: center; gap: .25em; white-space: nowrap; }
+  .item-checkbox input { margin: 0; width: .85em; height: .85em; accent-color: var(--control-color, var(--sel)); pointer-events: none; }
   aside { width: 340px; flex: none; background: #161B25; border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
   aside h2 { font-size: 17px; margin: 0 0 10px; }
   aside label { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 8px; margin: 7px 0; color: var(--muted); }
   aside input, aside select { width: 100%; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
-  .swatches { display: flex; gap: 6px; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
   .swatch { width: 28px; height: 28px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; display: grid;
-            place-items: center; font-size: 12px; color: #000; font-weight: 700; }
+            place-items: center; font-size: 12px; color: #000; font-weight: 700; padding: 0; }
   .swatch.on { border-color: #fff; }
   .hint { color: var(--muted); font-size: 14px; margin-top: 12px; line-height: 1.5; }
   #picker { position: fixed; inset: 0; background: #000A; display: none; z-index: 50; }
@@ -99,19 +105,31 @@
 "use strict";
 // Bitwig's panel palette (index -> colour), as seen in Bitwig 6.1.7.
 const PALETTE = ["#E5484D", "#F59E0B", "#EAD34A", "#3EC49A", "#4C8DF6", "#9B6CF0", "#C9CED8", "#8A93A6"];
+const COLOR_NAMES = ["Rojo", "Ámbar", "Amarillo", "Verde", "Azul", "Morado", "Gris claro", "Gris"];
 const KNOB_SIZE = {1: [10, 9], 2: [19, 15], 3: [21, 22]};
+// Body and arc radii in Grid units. The layout box positions the control without scaling it.
+const GRID_KNOB_GEOMETRY = {
+  1: {box: [12, 11], body: 2.125, arc: 3.25},
+  2: {box: [11, 13], body: 3, arc: 4.25},
+  3: {box: [13, 15], body: 3.875, arc: 5.25},
+};
 const STYLE_HINTS = {
   popup: "1 cabecera (Polymer) · 6 ◂ ▸ · 0 caja · 7 texto",
   field: "1 texto (Polymer) · 0 caja · 2 caja clara",
   buttons: "6 subrayado (Polymer) · 0 botones · 2 sin borde",
-  toggle: "2 texto · 0 botón · 1 botón oscuro",
+  toggle: "0 botón · 1 display · 2 sin borde · 3 dentro del display · 4 casilla (sin icono)",
 };
-let layout = null, params = [], sel = null, history = [], Z = 7, drag = null;
+let layout = null, params = [], grid = false, jacks = {}, sel = null, history = [], Z = 7, drag = null;
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
 const status = (msg) => { $("status").textContent = msg; };
 const param = (id) => params.find((p) => p.id === id);
+const decorative = (it) => ["label", "icon"].includes(it.type);
+const hasColor = (it) => !grid || !["modsource", "drawing"].includes(it.type);
+const htmlText = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+  .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+const itemColor = (it) => PALETTE[it.color ?? jacks[it.port]?.color ?? (grid && it.type === "knob" ? 4 : 6)];
 
 // Parameters bound by more than one element (a knob on SEMI moves the Semi field too).
 function duplicates() {
@@ -129,56 +147,142 @@ function snapshot() { history.push(JSON.stringify(layout)); if (history.length >
 function undo() { if (history.length) { layout = JSON.parse(history.pop()); render(); status("Deshecho."); } }
 
 function size(it) {
-  if (it.type === "knob") { const [w, h] = KNOB_SIZE[it.size || 2]; return [w, h]; }
+  if (!grid && it.type === "knob") return KNOB_SIZE[it.size || 2];
   return [it.w || 10, it.h || 3];
 }
 
 function knobSVG(it, w, h) {
-  const titled = (it.size || 2) > 1;
-  const d = Math.min(w, titled ? h - 4 : h) * Z * 0.92;
+  const titled = grid || (it.size || 2) > 1;
+  const geometry = grid ? GRID_KNOB_GEOMETRY[it.size ?? 1] : null;
+  const d = geometry ? 2 * (geometry.arc + 0.25) * Z : Math.min(w, Math.max(1, titled ? h - 4 : h)) * Z * 0.92;
   const style = it.size === 1 ? 1 : 2;
   const body = style === 2 ? "#D5D9E0" : "#3A4152";
-  const col = PALETTE[it.color ?? 6];
-  const r = d / 2, cx = r, cy = r, rr = r * 0.86;
-  const a0 = Math.PI * 0.75, a1 = a0 + Math.PI * 1.5 * 0.5;
+  const col = itemColor(it);
+  const cx = d / 2, cy = cx;
+  const arcRadius = geometry ? geometry.arc * Z : cx * 0.86;
+  const bodyRadius = geometry ? geometry.body * Z : cx * 0.68;
+  const strokeWidth = geometry ? 0.5 * Z : d * 0.07;
+  const position = grid ? param(it.param)?.default ?? 0 : 0.5;
+  const a0 = Math.PI * 0.75, a1 = a0 + Math.PI * 1.5 * position;
   const pt = (a, rad) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
-  const [x0, y0] = pt(a0, rr), [x1, y1] = pt(a1, rr), [xe, ye] = pt(a0 + Math.PI * 1.5, rr);
-  const [px, py] = pt(a1, r * 0.62);
+  const [x0, y0] = pt(a0, arcRadius), [x1, y1] = pt(a1, arcRadius), [xe, ye] = pt(a0 + Math.PI * 1.5, arcRadius);
+  const [px, py] = pt(a1, bodyRadius * 0.91);
   return `<svg width="${d}" height="${d}" style="position:absolute;top:${titled ? 2 : (h * Z - d) / 2}px">
-    <path d="M${x0},${y0} A${rr},${rr} 0 1 1 ${xe},${ye}" stroke="#3A4152" stroke-width="${d * 0.07}" fill="none"/>
-    <path d="M${x0},${y0} A${rr},${rr} 0 0 1 ${x1},${y1}" stroke="${col}" stroke-width="${d * 0.07}" fill="none"/>
-    <circle cx="${cx}" cy="${cy}" r="${r * 0.68}" fill="${body}"/>
+    <path d="M${x0},${y0} A${arcRadius},${arcRadius} 0 1 1 ${xe},${ye}" stroke="#3A4152" stroke-width="${strokeWidth}" fill="none"/>
+    <path d="M${x0},${y0} A${arcRadius},${arcRadius} 0 ${Number(position > 2 / 3)} 1 ${x1},${y1}" stroke="${col}" stroke-width="${strokeWidth}" fill="none"/>
+    <circle cx="${cx}" cy="${cy}" r="${bodyRadius}" fill="${body}"/>
     <line x1="${cx}" y1="${cy}" x2="${px}" y2="${py}" stroke="${style === 2 ? "#1B1F2A" : col}" stroke-width="${d * 0.06}" stroke-linecap="round"/>
   </svg>`;
 }
 
+function envelopePreview(curveColor = PALETTE[4]) {
+  const tauMin = .2 / Math.log(10);
+  const tau = tauMin * Math.pow(12.5, param("DECAY")?.default ?? .4);
+  const accent = param("ACCENT")?.default ?? .5;
+  const points = [[], []];
+  for (let i = 0; i <= 100; i++) {
+    const t = i / 100;
+    const x = 6 + 88 * t;
+    const normal = Math.exp(-t / tau);
+    const accented = Math.exp(-t / tauMin);
+    const sweep = (accented - Math.exp(-t / .015)) / (1 - .015 / tauMin);
+    points[0].push(`${x},${85 - 49 * normal}`);
+    points[1].push(`${x},${85 - 49 * (accented + accent * sweep)}`);
+  }
+  return `<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+    <polyline points="${points[0].join(" ")}" fill="none" stroke="${curveColor}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    <polyline points="${points[1].join(" ")}" fill="none" stroke="${PALETTE[1]}" stroke-opacity=".78" stroke-width="2" vector-effect="non-scaling-stroke"/>
+  </svg>`;
+}
+
+function gridEnvelopePreview(w, h) {
+  // Same drawing as envelope.sksl in Bitwig: accent added on top (Open303), warped time axis.
+  const width = w * Z, height = h * Z;
+  const radius = Math.max(2.4, Math.min(5.2, height * .04));
+  const stroke = 2 * Math.max(1, Math.min(1.8, height * .013));
+  const left = Math.min(radius + 2, width * .19), right = width - left;
+  const top = height * .08, bottom = height * .90;
+  const attack = (param("ATTACK")?.default ?? 0) / 1000;
+  const accent = param("ACCENT")?.default ?? .5;
+  const shortTau = .2 / Math.log(10), sweepTau = .015, warpTime = .15;
+  const normalTau = shortTau * Math.pow(12.5, param("DECAY")?.default ?? .4);
+  const echo = 1 - sweepTau / shortTau;
+  const decay = [normalTau * Math.log(10), shortTau * Math.log(10 * (1 + accent / echo))];
+  const span = attack + Math.max(1, Math.max(...decay) * 1.14);
+  const attackSweep = 1 - sweepTau / Math.max(attack, 1e-6) * (1 - Math.exp(-attack / sweepTau));
+  const peakLevel = 1.02 * Math.max(1 + .4363 * accent, 1 + accent * Math.max(0, attackSweep));
+  const unit = (bottom - top) / peakLevel;
+  const x = (time) => left + (right - left) * Math.log(1 + time / warpTime) / Math.log(1 + span / warpTime);
+  const y = (level) => bottom - level * unit;
+  const colors = ["#2EBD94", "#F0F0F0"];
+
+  function levels(time) {
+    const rampTime = Math.min(time, attack), rampDuration = Math.max(attack, .000001);
+    const ramp = rampTime / rampDuration;
+    const rampSweep = Math.max(0, ramp - sweepTau / rampDuration * (1 - Math.exp(-rampTime / sweepTau)));
+    if (time < attack) return [ramp, ramp + accent * rampSweep];
+    const tailTime = time - attack;
+    const short = Math.exp(-tailTime / shortTau), sweep = Math.exp(-tailTime / sweepTau);
+    return [Math.exp(-tailTime / normalTau), short + accent * (rampSweep * sweep + (short - sweep) / echo)];
+  }
+
+  const guides = Array.from({length: 5}, (_, i) =>
+    `<path d="M${left},${y(i / 4)}H${right}" fill="none" stroke="#858C9E" stroke-width="1.4" opacity="${i === 0 || i === 4 ? .33 : .22}"/>`);
+  const times = Array.from({length: 201}, (_, i) => warpTime * (Math.exp(i / 200 * Math.log(1 + span / warpTime)) - 1));
+  times.push(attack);
+  times.sort((a, b) => a - b);
+  const paths = colors.map((color, i) => {
+    const points = times.map((time) => `${x(time)},${y(levels(time)[i])}`);
+    if (attack === 0) points.unshift(`${left},${bottom}`);
+    return `<polyline points="${points.join(" ")}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  });
+  return `<svg width="100%" height="100%" viewBox="0 0 ${width} ${height}">${guides.join("")}${paths.join("")}
+    <circle cx="${left}" cy="${bottom}" r="${radius * .62}" fill="${colors[0]}"/>
+    <circle cx="${x(attack)}" cy="${y(1)}" r="${radius * .8}" fill="${colors[0]}"/></svg>`;
+}
+
 function itemHTML(it, w, h) {
-  const col = PALETTE[it.color ?? 6];
+  const col = itemColor(it);
   const p = param(it.param);
   switch (it.type) {
     case "knob":
-      return knobSVG(it, w, h) + ((it.size || 2) > 1 ? `<div class="knobtitle">${it.title || p?.title || it.param}</div>` : "");
-    case "label": return `<span class="label" style="color:${col}">${it.text}</span>`;
-    case "popup": return `<span style="color:${col}">${p?.choices?.[0] || "—"}</span><span style="color:${col}">▾</span>`;
-    case "field": return `<span style="color:${col}">0.00</span>`;
-    case "buttons": return (p?.choices || ["A", "B"]).map((c, i) => `<span class="${i === 0 ? "on" : ""}">${c}</span>`).join("");
-    case "toggle": return (it.icon ? `<img src="/icon/${encodeURI(it.icon)}" style="height:80%;filter:invert(1) brightness(1.4)">` : "") +
-      `<span>${it.title || (it.icon ? "" : p?.title || "Toggle")}</span>`;
+      return knobSVG(it, w, h) + (grid || (it.size || 2) > 1 ? `<div class="knobtitle">${htmlText(it.title || p?.title || it.param)}</div>` : "");
+    case "label": return `<span class="label" style="color:${col}">${htmlText(it.text)}</span>`;
+    case "jack": return `<span class="port-dot" style="color:${col}"></span>`;
+    case "popup": return `<span style="color:${col}">${p?.choices?.[p.default ?? 0] || "—"}</span><span style="color:${col}">▾</span>`;
+    case "field": return `<span style="color:${col}">${Number(p?.default ?? 0).toFixed(2)}${p?.unit ? " " + p.unit : ""}</span>`;
+    case "buttons": return (p?.choices || ["A", "B"]).map((c, i) => `<span class="${i === (p?.default ?? 0) ? "on" : ""}">${c}</span>`).join("");
+    case "toggle": {
+      if (!it.icon) {
+        const title = it.title || p?.title || "Toggle";
+        if (it.style === 4) {
+          return `<span class="item-checkbox"><input type="checkbox" tabindex="-1" aria-hidden="true" ${p?.default ? "checked" : ""}> ${title}</span>`;
+        }
+        return `<span style="color:var(--control-color, inherit)">${title}</span>`;
+      }
+      const url = `url('/icon/${encodeURI(it.icon)}')`;
+      return `<div style="width:100%;height:100%;background:${col};-webkit-mask:${url} center/contain no-repeat;mask:${url} center/contain no-repeat"></div>`;
+    }
     case "chain": return `<span>${it.chain === "NOTE_FX" ? "Note FX" : "FX"}</span>`;
     case "icon": {
       // Tinted with the palette colour, as Bitwig draws it (the SVG used as a mask).
       const url = `url('/icon/${encodeURI(it.icon)}')`;   // single quotes: it goes inside style="..."
       return `<div title="${it.icon}" style="width:100%;height:100%;background:${col};-webkit-mask:${url} center/contain no-repeat;mask:${url} center/contain no-repeat"></div>`;
     }
-    case "modsource": return `<span style="color:${PALETTE[1]};font-weight:700;font-size:calc(var(--z)*2.6px)">●→</span>`;
+    case "modsource": {
+      const url = "url('/icon/device/map_modulation')";
+      return `<div style="width:100%;height:100%;background:${PALETTE[it.color ?? 1]};mask:${url} center/contain no-repeat"></div>`;
+    }
     case "drawing":
+      if (it.source === "envelope") return grid ? gridEnvelopePreview(w, h) : envelopePreview(PALETTE[it.color ?? 4]);
       return `<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
-        <polyline points="5,85 95,15" stroke="${PALETTE[1]}" stroke-width="5" fill="none"/></svg>`;
+        <polyline points="5,85 95,15" stroke="${PALETTE[it.color ?? 1]}" stroke-width="5" fill="none"/></svg>`;
   }
   return it.type;
 }
 
 function render() {
+  if (sel && !target(sel.s, sel.i)) sel = null;
   stage.style.setProperty("--z", Z);
   stage.style.width = layout.panel.width * Z + "px";
   stage.style.height = layout.panel.height * Z + "px";
@@ -190,8 +294,10 @@ function render() {
   if (dup.size) status("Ojo: " + [...dup].join(", ") + " está en más de un elemento (se mueven a la vez).");
   layout.sections.forEach((sec, si) => {
     const s = document.createElement("div");
-    s.className = "section" + (sel && sel.s === si && sel.i == null ? " selected" : "");
-    Object.assign(s.style, { left: sec.x * Z + "px", top: sec.y * Z + "px", width: sec.w * Z + "px", height: sec.h * Z + "px" });
+    s.className = "section" + (grid ? " module-panel" : sel && sel.s === si && sel.i == null ? " selected" : "");
+    Object.assign(s.style, grid ? { inset: "0" } : {
+      left: sec.x * Z + "px", top: sec.y * Z + "px", width: sec.w * Z + "px", height: sec.h * Z + "px",
+    });
     s.addEventListener("mousedown", (e) => startDrag(e, si, null));
     sec.items.forEach((it, ii) => {
       const [w, h] = size(it);
@@ -200,14 +306,17 @@ function render() {
         ? " box" : (it.type === "buttons" ? (it.style === 6 ? " underline" : " box") : "");
       el.className = `item ${it.type}${styleClass}` + (sel && sel.s === si && sel.i === ii ? " selected" : "");
       Object.assign(el.style, { left: it.x * Z + "px", top: it.y * Z + "px", width: w * Z + "px", height: h * Z + "px" });
+      if (it.type === "chain" || it.type === "buttons" || it.color != null) {
+        el.style.setProperty("--control-color", PALETTE[it.color ?? 0]);
+      }
       el.innerHTML = itemHTML(it, w, h);
-      el.title = `${it.type} ${it.param || it.text || it.chain || ""}  (${it.x}, ${it.y})`;
+      el.title = `${it.type} ${jacks[it.port]?.title || it.param || it.text || it.chain || ""}  (${it.x}, ${it.y})`;
       if (it.param && dup.has(it.param)) el.style.outline = "2px solid #E5484D";
       el.addEventListener("mousedown", (e) => { e.stopPropagation(); startDrag(e, si, ii); });
-      if (sel && sel.s === si && sel.i === ii && it.type !== "knob") addHandle(el, si, ii);
+      if (sel && sel.s === si && sel.i === ii && (grid || it.type !== "knob")) addHandle(el, si, ii);
       s.appendChild(el);
     });
-    if (sel && sel.s === si && sel.i == null) addHandle(s, si, null);
+    if (!grid && sel && sel.s === si && sel.i == null) addHandle(s, si, null);
     stage.appendChild(s);
   });
   inspector();
@@ -220,11 +329,12 @@ function addHandle(el, si, ii) {
   el.appendChild(hd);
 }
 
-function target(si, ii) { return ii == null ? layout.sections[si] : layout.sections[si].items[ii]; }
+function target(si, ii) { return ii == null ? layout.sections[si] : layout.sections[si]?.items[ii]; }
 
 function startDrag(e, si, ii, resize = false) {
   if (e.button !== 0) return;
   sel = { s: si, i: ii };
+  if (grid && ii == null) { render(); return; }
   const t = target(si, ii);
   const [w, h] = ii == null ? [t.w, t.h] : size(t);
   snapshot();
@@ -267,6 +377,19 @@ function selectField(labelText, value, options, onchange) {
   return l;
 }
 
+function setItemColor(item, color) {
+  snapshot();
+  // Every display of a chain shares the color of its underlying chain slot.
+  const items = item.type === "chain"
+    ? layout.sections.flatMap((sec) => sec.items).filter((other) => other.type === "chain" && other.chain === item.chain)
+    : [item];
+  items.forEach((entry) => {
+    if (color == null) delete entry.color;
+    else entry.color = color;
+  });
+  render();
+}
+
 function inspector() {
   const box = $("inspector");
   box.innerHTML = "";
@@ -279,18 +402,26 @@ function inspector() {
   }
   const t = target(sel.s, sel.i);
   const h2 = document.createElement("h2");
-  h2.textContent = sel.i == null ? `Sección «${t.id}»` : `${t.type} ${t.param || t.text || t.chain || ""}`;
+  h2.textContent = sel.i == null ? (grid ? "Panel del módulo" : `Sección «${t.id}»`) :
+    jacks[t.port]?.title || `${t.type} ${t.param || t.text || t.chain || ""}`;
   box.appendChild(h2);
-  if (sel.i == null) {
+  if (sel.i == null && !grid) {
     box.appendChild(field("Nombre", t.id, (v) => (t.id = v), "text"));
   }
-  ["x", "y"].forEach((k) => box.appendChild(field(k.toUpperCase(), t[k], (v) => (t[k] = v))));
-  if (sel.i == null || t.type !== "knob") {
-    box.appendChild(field("Ancho", t.w, (v) => (t.w = v)));
-    box.appendChild(field("Alto", t.h, (v) => (t.h = v)));
+  if (!grid || sel.i != null) {
+    ["x", "y"].forEach((k) => box.appendChild(field(k.toUpperCase(), t[k], (v) => (t[k] = v))));
+    if (grid || sel.i == null || t.type !== "knob") {
+      box.appendChild(field("Ancho", t.w, (v) => (t.w = v)));
+      box.appendChild(field("Alto", t.h, (v) => (t.h = v)));
+    }
   }
   if (sel.i != null) {
-    if (t.type === "knob") box.appendChild(selectField("Tamaño", t.size || 2, [[1, "1 pequeño"], [2, "2 mediano"], [3, "3 grande"]], (v) => (t.size = Number(v))));
+    if (t.type === "knob") {
+      box.appendChild(selectField("Tamaño", t.size || 2, [[1, "1 pequeño"], [2, "2 mediano"], [3, "3 grande"]], (v) => {
+        t.size = Number(v);
+        if (grid) [t.w, t.h] = GRID_KNOB_GEOMETRY[t.size].box;
+      }));
+    }
     if (t.type === "label") box.appendChild(field("Texto", t.text, (v) => (t.text = v), "text"));
     if (["icon", "toggle"].includes(t.type)) {
       const l = document.createElement("label"); l.innerHTML = "<span>Icono</span>";
@@ -305,7 +436,7 @@ function inspector() {
       }
     }
     if (["knob", "toggle"].includes(t.type)) box.appendChild(field("Título", t.title ?? "", (v) => { if (v) t.title = v; else delete t.title; }, "text"));
-    if (t.param !== undefined) {
+    if (!grid && t.param !== undefined) {
       const kinds = { knob: ["dec"], field: ["dec"], popup: ["idx"], buttons: ["idx"], toggle: ["bool"] }[t.type] || [];
       box.appendChild(selectField("Parámetro", t.param, params.filter((p) => kinds.includes(p.kind)).map((p) => [p.id, `${p.title} (${p.id})`]), (v) => (t.param = v)));
       if (duplicates().has(t.param)) {
@@ -318,29 +449,46 @@ function inspector() {
       box.appendChild(field("Estilo", t.style ?? 0, (v) => (t.style = v)));
       const hint = document.createElement("div"); hint.className = "hint"; hint.textContent = STYLE_HINTS[t.type]; box.appendChild(hint);
     }
-    if (["knob", "label", "popup", "field", "icon"].includes(t.type)) {
-      const l = document.createElement("label"); l.innerHTML = "<span>Color</span>";
-      const sw = document.createElement("div"); sw.className = "swatches";
-      PALETTE.forEach((c, i) => {
-        const d = document.createElement("div"); d.className = "swatch" + ((t.color ?? 6) === i ? " on" : "");
-        d.style.background = c; d.textContent = i;
-        d.addEventListener("click", () => { snapshot(); t.color = i; render(); });
-        sw.appendChild(d);
+    if (hasColor(t)) {
+      const l = document.createElement("label");
+      l.innerHTML = "<span>Color</span>";
+      const sw = document.createElement("div");
+      sw.className = "swatches";
+      PALETTE.forEach((color, i) => {
+        const button = document.createElement("button");
+        button.className = "swatch" + (t.color === i ? " on" : "");
+        button.style.background = color;
+        button.textContent = i;
+        button.title = COLOR_NAMES[i];
+        button.setAttribute("aria-label", COLOR_NAMES[i]);
+        button.setAttribute("aria-pressed", t.color === i);
+        button.addEventListener("click", () => setItemColor(t, i));
+        sw.appendChild(button);
       });
-      l.appendChild(sw); box.appendChild(l);
+      if (t.color != null) {
+        const reset = document.createElement("button");
+        reset.textContent = "Restablecer";
+        reset.addEventListener("click", () => setItemColor(t, null));
+        sw.appendChild(reset);
+      }
+      l.appendChild(sw);
+      box.appendChild(l);
     }
-    const row = document.createElement("div"); row.className = "row";
-    row.innerHTML = `<button id="dup">Duplicar</button><button id="del">Borrar</button>`;
-    box.appendChild(row);
-    $("dup").onclick = duplicate; $("del").onclick = remove;
+    if (!grid || decorative(t)) {
+      const row = document.createElement("div"); row.className = "row";
+      row.innerHTML = `<button id="dup">Duplicar</button><button id="del">Borrar</button>`;
+      box.appendChild(row);
+      $("dup").onclick = duplicate; $("del").onclick = remove;
+    }
   } else {
     const row = document.createElement("div"); row.className = "row";
-    const types = ["knob", "label", "popup", "field", "buttons", "toggle", "icon", "modsource", "chain", "drawing"];
-    row.innerHTML = `<select id="newtype">${types.map((x) => `<option>${x}</option>`).join("")}</select>
-      <button id="additem">+ Añadir aquí</button><button id="delsec">Borrar sección</button>`;
+    const types = grid ? [["label", "Texto"], ["icon", "Icono"]] :
+      ["knob", "label", "popup", "field", "buttons", "toggle", "icon", "modsource", "chain", "drawing"].map((kind) => [kind, kind]);
+    row.innerHTML = `<select id="newtype" aria-label="Tipo de elemento">${types.map(([kind, name]) => `<option value="${kind}">${name}</option>`).join("")}</select>
+      <button id="additem">+ Añadir aquí</button>${grid ? "" : '<button id="delsec">Borrar sección</button>'}`;
     box.appendChild(row);
     $("additem").onclick = addItem;
-    $("delsec").onclick = () => { if (confirm("¿Borrar la sección y todo lo que tiene?")) { snapshot(); layout.sections.splice(sel.s, 1); sel = null; render(); } };
+    if (!grid) $("delsec").onclick = () => { if (confirm("¿Borrar la sección y todo lo que tiene?")) { snapshot(); layout.sections.splice(sel.s, 1); sel = null; render(); } };
   }
 }
 
@@ -363,6 +511,7 @@ function addItem() {
 
 function duplicate() {
   if (!sel || sel.i == null) return;
+  if (grid && !decorative(target(sel.s, sel.i))) return;
   snapshot();
   const copy = JSON.parse(JSON.stringify(target(sel.s, sel.i)));
   copy.x += 2; copy.y += 2;
@@ -373,6 +522,7 @@ function duplicate() {
 
 function remove() {
   if (!sel || sel.i == null) return;
+  if (grid && !decorative(target(sel.s, sel.i))) return;
   snapshot();
   layout.sections[sel.s].items.splice(sel.i, 1);
   sel = null;
@@ -388,7 +538,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(); return; }
   const step = e.shiftKey ? 5 : 1;
   const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
-  if (move) {
+  if (move && (!grid || sel.i != null)) {
     e.preventDefault();
     snapshot();
     const t = target(sel.s, sel.i);
@@ -418,19 +568,32 @@ $("pickclose").onclick = () => { $("picker").style.display = "none"; };
 
 async function save(build) {
   status(build ? "Guardando y construyendo…" : "Guardando…");
-  const r = await fetch(`/api/save${build ? "?build=1" : ""}`, { method: "POST", body: JSON.stringify(layout) });
-  const out = await r.json();
-  if (!r.ok) { status("Error: " + out.error); return; }
-  if (!build) { status("Guardado en layout.json."); return; }
-  status(out.build_ok ? "Construido. Reinicia Bitwig desde Patchbay para verlo." : "La construcción falló:\n" + out.build_output);
+  $("save").disabled = $("build").disabled = true;
+  try {
+    const r = await fetch(`/api/save${build ? "?build=1" : ""}`, { method: "POST", body: JSON.stringify(layout) });
+    const out = await r.json();
+    if (!r.ok) { status("Error: " + out.error); return; }
+    if (!build) { status("Guardado en layout.json."); return; }
+    status(out.build_ok ? "Construido. Reinicia Bitwig desde Patchbay para verlo." : "La construcción falló:\n" + out.build_output);
+  } catch (error) {
+    status("El editor no pudo guardar el diseño. " + error.message);
+  } finally {
+    $("save").disabled = $("build").disabled = false;
+  }
 }
 
 $("pw").onchange = (e) => { snapshot(); layout.panel.width = Number(e.target.value); render(); };
 $("ph").onchange = (e) => { snapshot(); layout.panel.height = Number(e.target.value); render(); };
 $("fit").onclick = () => {
   snapshot();
-  layout.panel.width = Math.max(...layout.sections.map((s) => s.x + s.w));
-  layout.panel.height = Math.max(...layout.sections.map((s) => s.y + s.h));
+  if (grid) {
+    const items = layout.sections[0].items;
+    layout.panel.width = Math.max(10, ...items.map((it) => it.x + size(it)[0] + 1));
+    layout.panel.height = Math.max(10, ...items.map((it) => it.y + size(it)[1] + 1));
+  } else {
+    layout.panel.width = Math.max(...layout.sections.map((s) => s.x + s.w));
+    layout.panel.height = Math.max(...layout.sections.map((s) => s.y + s.h));
+  }
   render();
   status(`Panel ajustado: ${layout.panel.width} × ${layout.panel.height}.`);
 };
@@ -449,7 +612,14 @@ stage.addEventListener("mousedown", (e) => { if (e.target === stage) { sel = nul
 
 (async () => {
   const [l, p] = await Promise.all([fetch("/api/layout").then((r) => r.json()), fetch("/api/params").then((r) => r.json())]);
-  layout = l; params = p.params;
+  layout = l; params = p.params; grid = Boolean(p.grid); jacks = p.jacks || {};
+  if (grid) {
+    $("addsection").hidden = true;
+    $("pw").max = $("ph").max = 255;
+    Z = 9;
+    $("zoom").value = Z;
+    sel = {s: 0, i: null};
+  }
   $("title").textContent = `Panel Editor · ${p.device}`;
   document.title = `Panel Editor · ${p.device}`;
   status("Listo. Mueve con el ratón o las flechas.");
