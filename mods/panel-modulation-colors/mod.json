@@ -1,0 +1,41 @@
+{
+  "manifest_version": 2,
+  "mod": {
+    "id": "panel-modulation-colors",
+    "name": "Panel Modulation Colors",
+    "area": "Devices",
+    "version": "0.1.0",
+    "author": "Animatek",
+    "description": "Applies the color selected in the panel editor to an explicitly tagged native modulation arrow."
+  },
+  "built_against": {
+    "bitwig_version": "6.1.7",
+    "platform": "linux",
+    "architecture": "x64"
+  },
+  "helper": {
+    "jar": "helper.jar",
+    "class": "net.animatek.bitwig.PanelModulationColors"
+  },
+  "targets": {
+    "mapping-source-widget": { "kind": "method", "owner": "aWl", "name": "beI", "descriptor": "(LSdu;LaRT;)LdwF;" },
+    "update-mapping-color": { "kind": "method", "owner": "com/bitwig/flt/widget/core/device/bfQ", "name": "ogS", "descriptor": "()V" },
+    "set-icon-color": { "kind": "method", "owner": "dsq", "name": "sCA", "descriptor": "(LSZB;)V" }
+  },
+  "hooks": [
+    {
+      "id": "read-panel-color",
+      "target": "mapping-source-widget",
+      "transform": "WRAP_OBJECT_RETURN",
+      "returns": "all",
+      "bridge": { "method": "readPanelColor", "descriptor": "(LdwF;LSdu;)LdwF;", "args": ["arg1"] }
+    },
+    {
+      "id": "apply-panel-color",
+      "target": "update-mapping-color",
+      "transform": "REPLACE_INVOKE",
+      "match": { "opcode": "INVOKEVIRTUAL", "target": "set-icon-color", "occurrence": 1 },
+      "bridge": { "method": "applyPanelColor", "descriptor": "(Ldsq;LSZB;)V", "args": [] }
+    }
+  ]
+}
