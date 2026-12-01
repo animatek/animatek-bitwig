@@ -30,6 +30,20 @@ FLOAT_TABLES = {
 # lookup_table_i16_table order in Plaits; the waveshaping engine reads entries 0-4.
 WAVESHAPERS = ["lut_ws_inverse_tan", "lut_ws_inverse_sin", "lut_ws_linear", "lut_ws_bump", "lut_ws_double_bump"]
 WAVESHAPER_SIZE = 257
+WAVES_SIZE = 25344                         # wav_integrated_waves: 192 waves of 128 + 4 wrap samples
+
+# ChordBank (chord_bank.cc, the default 11-chord table) and ChordEngine (chord_engine.cc).
+CHORD_SEMITONES = [
+    0.00, 0.01, 11.99, 12.00,   0.00, 7.00, 7.01, 12.00,   0.00, 5.00, 7.00, 12.00,   0.00, 3.00, 7.00, 12.00,
+    0.00, 3.00, 7.00, 10.00,    0.00, 3.00, 10.00, 14.00,  0.00, 3.00, 10.00, 17.00,  0.00, 2.00, 9.00, 16.00,
+    0.00, 4.00, 11.00, 14.00,   0.00, 4.00, 7.00, 11.00,   0.00, 4.00, 7.00, 12.00]
+CHORD_REGISTRATIONS = [
+    0.0, 1.0, 0.0, 0.0, 0.0, 0.0,   1.0, 0.0, 0.0, 0.0, 0.0, 0.0,   0.5, 0.0, 0.5, 0.0, 0.0, 0.0,
+    0.33, 0.0, 0.33, 0.0, 0.33, 0.0,   0.33, 0.0, 0.0, 0.33, 0.0, 0.33,   0.5, 0.0, 0.0, 0.0, 0.0, 0.5,
+    0.0, 0.5, 0.0, 0.0, 0.0, 0.5,   0.0, 0.1, 0.1, 0.0, 0.2, 0.6]
+CHORD_FADE = [0.55, 0.47, 0.49, 0.51, 0.53]
+CHORD_WAVES = [(2, 6, 1), (2, 6, 6), (2, 6, 4), (0, 6, 0), (0, 6, 1), (0, 6, 2), (0, 6, 7),
+               (2, 4, 7), (2, 4, 6), (2, 4, 5), (2, 4, 4), (2, 4, 3), (2, 4, 2), (2, 4, 1), (2, 4, 0)]
 
 
 def read_table(source: str, name: str) -> list[float]:
@@ -52,6 +66,14 @@ def main() -> None:
             raise SystemExit(f"{name}: {len(values)} values, expected {WAVESHAPER_SIZE}")
         for i, value in enumerate(values):
             lines.append(f"        waveshapers[{t * WAVESHAPER_SIZE + i}] = {value / 32768.0!r};")
+    waves = read_table(source, "wav_integrated_waves")
+    if len(waves) != WAVES_SIZE:
+        raise SystemExit(f"wav_integrated_waves: {len(waves)} values, expected {WAVES_SIZE}")
+    lines += [f"        waves[{i}] = {int(value)}.0;" for i, value in enumerate(waves)]
+    lines += [f"        chord_semis[{i}] = {value!r};" for i, value in enumerate(CHORD_SEMITONES)]
+    lines += [f"        chord_registrations[{i}] = {value!r};" for i, value in enumerate(CHORD_REGISTRATIONS)]
+    lines += [f"        chord_fade[{i}] = {value!r};" for i, value in enumerate(CHORD_FADE)]
+    lines += [f"        chord_waves[{i}] = {(b * 64 + r * 8 + c) * 132}.0;" for i, (b, r, c) in enumerate(CHORD_WAVES)]
     lines.append(END)
 
     nitro = NITRO.read_text(encoding="utf-8")

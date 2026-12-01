@@ -27,6 +27,16 @@ prueba en Bitwig por el Agent Bridge (render + espectro + CPU).
 | **Streams** | Dinamica / VCA / LPG | Efecto | Baja-media | |
 | **Branches** | Puerta de Bernoulli | Note FX | Baja | **GPL**; Bitwig ya tiene probabilidad por nota. |
 
+## Ideas aparcadas
+
+- **Wavetables propias en Atek Macro Synth** con el sistema de Bitwig: el documento tiene
+  `engine_wavetable_manager`, `wavetable_reference`, `sample_resource_component` y los atomos
+  `Buffer Reader` / `Buffer Writer`. Si un Nitro puede leer ese recurso, un modo de wavetable de
+  usuario con el selector de archivos de Bitwig (Plaits 1.2 tambien carga ondas propias). Probar en
+  el Lab: un campo mal puesto tumba Bitwig al arrancar. El motor wavetable de Plaits se porta tal cual
+  (sus bancos y su interpolacion son su sonido).
+- **Exportar los bancos de Plaits como `.wt` de Bitwig**, para Polymer y el Grid (datos MIT).
+
 ## Prioridad propuesta
 
 1. Terminar Atek Macro Synth (motores restantes, iconos propios por motor, polifonia).

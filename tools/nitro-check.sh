@@ -14,3 +14,9 @@ if [ ! -f "$PROBE/NitroSemanticProbe.class" ]; then
 fi
 "$B/lib/jre/bin/java" -DinstallationRoot="$B" -Dnitro.frontend=windows-6.1.7 \
   -cp "$PROBE:$B/bin/bitwig.jar:$B/bin/libs.jar" NitroSemanticProbe "$@" 2>&1 | grep -v "nitro warning"
+# Bitwig's LLVM backend has no overloading: two methods with the same name pass the semantic
+# analysis but the device fails to compile in Bitwig ("invalid redefinition of function").
+for f in "$@"; do
+  dups=$(grep -oE '^\s+(void|f64|f32|i32|bool|[A-Z][A-Za-z0-9_]*)(<[0-9]+>)? [a-z_][A-Za-z0-9_]* *\(' "$f" | sed -E 's/.* ([A-Za-z0-9_]+) *\($/\1/' | sort | uniq -d)
+  if [ -n "$dups" ]; then echo "ERROR	$f: method names defined twice (Bitwig cannot compile overloads): $dups"; exit 1; fi
+done
