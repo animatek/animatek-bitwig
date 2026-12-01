@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "projectId": "animatek.atek-macro",
   "name": "Atek Macro Synth",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "surface": "device",
   "target": {"bitwigVersion": "6.1.7", "platform": "linux-x86_64"},
   "identity": {
@@ -12,7 +12,7 @@
   },
   "presentation": {
     "type": "instrument",
-    "description": "Macro oscillator by Animatek, after Plaits by Emilie Gillet (Mutable Instruments, MIT). Eighteen engines: virtual analog, waveshaping, FM, string, modal, bass drum, snare, hi-hat, swarm, particle, noise, VA with filter, phase distortion, additive, grain, chords, wavetable and wave terrain, with the internal decay envelope and the low-pass gate. Mono, stereo detune.",
+    "description": "Macro oscillator by Animatek, after Plaits by Emilie Gillet (Mutable Instruments, MIT). Twenty engines: virtual analog, waveshaping, FM, string, modal, bass drum, snare, hi-hat, swarm, particle, noise, VA with filter, phase distortion, additive, grain, chords, wavetable, wave terrain, string machine and chiptune, with the internal decay envelope and the low-pass gate. Mono, stereo detune.",
     "tags": "macro oscillator virtual analog waveshaping fm string karplus lpg animatek"
   },
   "sources": {"nitro": ["atek_macro.nitro"]},

@@ -41,6 +41,12 @@ CHORD_REGISTRATIONS = [
     0.0, 1.0, 0.0, 0.0, 0.0, 0.0,   1.0, 0.0, 0.0, 0.0, 0.0, 0.0,   0.5, 0.0, 0.5, 0.0, 0.0, 0.0,
     0.33, 0.0, 0.33, 0.0, 0.33, 0.0,   0.33, 0.0, 0.0, 0.33, 0.0, 0.33,   0.5, 0.0, 0.0, 0.0, 0.0, 0.5,
     0.0, 0.5, 0.0, 0.0, 0.0, 0.5,   0.0, 0.1, 0.1, 0.0, 0.2, 0.6]
+# StringMachineEngine's registrations (string_machine_engine.cc).
+SM_REGISTRATIONS = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 0.0,   0.5, 0.0, 0.5, 0.0, 0.0, 0.0,   0.4, 0.0, 0.2, 0.0, 0.4, 0.0,
+    0.3, 0.0, 0.0, 0.3, 0.0, 0.4,   0.3, 0.0, 0.0, 0.0, 0.0, 0.7,   0.2, 0.0, 0.0, 0.2, 0.0, 0.6,
+    0.0, 0.2, 0.1, 0.0, 0.2, 0.5,   0.0, 0.3, 0.0, 0.3, 0.0, 0.4,   0.0, 0.4, 0.0, 0.3, 0.0, 0.3,
+    0.0, 0.5, 0.0, 0.5, 0.0, 0.0,   0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
 CHORD_FADE = [0.55, 0.47, 0.49, 0.51, 0.53]
 CHORD_WAVES = [(2, 6, 1), (2, 6, 6), (2, 6, 4), (0, 6, 0), (0, 6, 1), (0, 6, 2), (0, 6, 7),
                (2, 4, 7), (2, 4, 6), (2, 4, 5), (2, 4, 4), (2, 4, 3), (2, 4, 2), (2, 4, 1), (2, 4, 0)]
@@ -72,6 +78,7 @@ def main() -> None:
     lines += [f"        waves[{i}] = {int(value)}.0;" for i, value in enumerate(waves)]
     lines += [f"        chord_semis[{i}] = {value!r};" for i, value in enumerate(CHORD_SEMITONES)]
     lines += [f"        chord_registrations[{i}] = {value!r};" for i, value in enumerate(CHORD_REGISTRATIONS)]
+    lines += [f"        sm_registrations[{i}] = {value!r};" for i, value in enumerate(SM_REGISTRATIONS)]
     lines += [f"        chord_fade[{i}] = {value!r};" for i, value in enumerate(CHORD_FADE)]
     lines += [f"        chord_waves[{i}] = {(b * 64 + r * 8 + c) * 132}.0;" for i, (b, r, c) in enumerate(CHORD_WAVES)]
     lines.append(END)

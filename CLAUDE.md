@@ -83,7 +83,10 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   (ruido): estados de muchas instancias en arrays planos, un `f64[N]` por campo. Los arrays de
   structs se inicializan copiando una instancia limpia (los elementos no toman los valores por
   defecto del struct). Un instrumento que nunca ha recibido una nota duerme: para renderizar una
-  prueba por el Agent Bridge hace falta un clip con nota.
+  prueba por el Agent Bridge hace falta un clip con nota. **Sin sobrecarga de funciones**: dos
+  metodos con el mismo nombre pasan el analisis pero Bitwig no compila el device y se queda mudo
+  (la exportacion offline se cuelga); `nitro-check.sh` ya lo detecta. Los errores de compilacion
+  de Nitro salen en `~/.BitwigStudio/log/engine.log`, no en `BitwigStudio.log`.
 - **Agent Bridge (Polarity) en Linux:** su release es solo de Windows; `python tools/agent_bridge_linux.py`
   lo recompila para la 6.1.7 de Linux y lo instala en Patchbay (rehacer tras cada actualizacion del
   launcher). MCP de usuario `bitwig-agent-bridge`, endpoint en `~/.config/bml/mods/agent-bridge/endpoint.json`.

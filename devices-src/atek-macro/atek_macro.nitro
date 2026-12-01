@@ -227,7 +227,8 @@ component atek_macro
     value_inport i32 engine;               // 0 VA, 1 waveshaping, 2 FM, 3 string, 4 modal, 5 bass drum,
                                            // 6 snare, 7 hi-hat, 8 swarm, 9 particle, 10 noise,
                                            // 11 VA + filter, 12 phase distortion, 13 additive, 14 grain,
-                                           // 15 chords, 16 wavetable, 17 wave terrain
+                                           // 15 chords, 16 wavetable, 17 wave terrain, 18 string machine,
+                                           // 19 chiptune
     audio_inport f32 semi = 0.0;           // pitch offset, -24..+24 semitones
     value_inport i32 ratio;                // 1:4 1:2 1:1 2:1 4:1 (index 2 = 1:1): octaves down/up
     audio_inport f32 detune_hz = 0.0;      // signed frequency offset in Hz, after the ratio
@@ -418,6 +419,34 @@ component atek_macro
     f64[2] tr_amp;
     f64[48] tr_path_x;
     f64[48] tr_path_y;
+
+    f64[66] sm_registrations;
+    f64[2048] ens_buf;                     // voice * 1024
+    f64[4] nsvf_lp;
+    f64[4] nsvf_bp;
+    f64[8] chip_sorted;
+    f64[10] sq_mp;
+    f64[10] sq_sp;
+    f64[10] sq_ns;
+    f64[10] sq_high;
+    f64[10] sq_mf;
+    f64[10] sq_sf;
+    f64[2] ens_wp;
+    f64[2] ens_p1;
+    f64[2] ens_p2;
+    f64[2] nes_phase;
+    f64[2] nes_step;
+    f64[2] nes_asc;
+    f64[2] nes_ns;
+    f64[2] nes_f;
+    f64[2] arp_mode;
+    f64[2] arp_range;
+    f64[2] arp_note;
+    f64[2] arp_octave;
+    f64[2] arp_dir;
+    f64[2] chip_pq;
+    f64[2] chip_env;
+    f64[2] chip_aux_env;
 
     // post-processing limiters (engines with a negative output gain)
     f64[2] limiter_out;
@@ -28718,6 +28747,72 @@ component atek_macro
         chord_registrations[45] = 0.0;
         chord_registrations[46] = 0.2;
         chord_registrations[47] = 0.6;
+        sm_registrations[0] = 1.0;
+        sm_registrations[1] = 0.0;
+        sm_registrations[2] = 0.0;
+        sm_registrations[3] = 0.0;
+        sm_registrations[4] = 0.0;
+        sm_registrations[5] = 0.0;
+        sm_registrations[6] = 0.5;
+        sm_registrations[7] = 0.0;
+        sm_registrations[8] = 0.5;
+        sm_registrations[9] = 0.0;
+        sm_registrations[10] = 0.0;
+        sm_registrations[11] = 0.0;
+        sm_registrations[12] = 0.4;
+        sm_registrations[13] = 0.0;
+        sm_registrations[14] = 0.2;
+        sm_registrations[15] = 0.0;
+        sm_registrations[16] = 0.4;
+        sm_registrations[17] = 0.0;
+        sm_registrations[18] = 0.3;
+        sm_registrations[19] = 0.0;
+        sm_registrations[20] = 0.0;
+        sm_registrations[21] = 0.3;
+        sm_registrations[22] = 0.0;
+        sm_registrations[23] = 0.4;
+        sm_registrations[24] = 0.3;
+        sm_registrations[25] = 0.0;
+        sm_registrations[26] = 0.0;
+        sm_registrations[27] = 0.0;
+        sm_registrations[28] = 0.0;
+        sm_registrations[29] = 0.7;
+        sm_registrations[30] = 0.2;
+        sm_registrations[31] = 0.0;
+        sm_registrations[32] = 0.0;
+        sm_registrations[33] = 0.2;
+        sm_registrations[34] = 0.0;
+        sm_registrations[35] = 0.6;
+        sm_registrations[36] = 0.0;
+        sm_registrations[37] = 0.2;
+        sm_registrations[38] = 0.1;
+        sm_registrations[39] = 0.0;
+        sm_registrations[40] = 0.2;
+        sm_registrations[41] = 0.5;
+        sm_registrations[42] = 0.0;
+        sm_registrations[43] = 0.3;
+        sm_registrations[44] = 0.0;
+        sm_registrations[45] = 0.3;
+        sm_registrations[46] = 0.0;
+        sm_registrations[47] = 0.4;
+        sm_registrations[48] = 0.0;
+        sm_registrations[49] = 0.4;
+        sm_registrations[50] = 0.0;
+        sm_registrations[51] = 0.3;
+        sm_registrations[52] = 0.0;
+        sm_registrations[53] = 0.3;
+        sm_registrations[54] = 0.0;
+        sm_registrations[55] = 0.5;
+        sm_registrations[56] = 0.0;
+        sm_registrations[57] = 0.5;
+        sm_registrations[58] = 0.0;
+        sm_registrations[59] = 0.0;
+        sm_registrations[60] = 0.0;
+        sm_registrations[61] = 1.0;
+        sm_registrations[62] = 0.0;
+        sm_registrations[63] = 0.0;
+        sm_registrations[64] = 0.0;
+        sm_registrations[65] = 0.0;
         chord_fade[0] = 0.55;
         chord_fade[1] = 0.47;
         chord_fade[2] = 0.49;
@@ -29851,6 +29946,53 @@ component atek_macro
                 tr_y[v] = 0.0;
                 tr_eps[v] = 0.0;
                 tr_amp[v] = 0.0;
+            }
+            else if (e == 18 || e == 19)
+            {
+                chord_q[v] = 0.0;
+                chord_morph_lp[v] = 0.0;
+                chord_sort(v);
+                for (i32 k = v * 5; k < v * 5 + 5; ++k)
+                {
+                    ss_phase[k] = 0.0;
+                    ss_next[k] = 0.0;
+                    ss_seg[k] = 0.0;
+                    ss_f[k] = 0.001;
+                    ss_g8[k] = 0.0;
+                    ss_g4[k] = 0.0;
+                    ss_g2[k] = 0.0;
+                    ss_g1[k] = 0.0;
+                    sq_mp[k] = 0.0;
+                    sq_sp[k] = 0.0;
+                    sq_ns[k] = 0.0;
+                    sq_high[k] = 0.0;
+                    sq_mf[k] = 0.0;
+                    sq_sf[k] = 0.01;
+                    chord_ratio[k] = 0.0;
+                    chord_amp[k] = 0.0;
+                }
+                nsvf_lp[v * 2] = 0.0;
+                nsvf_bp[v * 2] = 0.0;
+                nsvf_lp[v * 2 + 1] = 0.0;
+                nsvf_bp[v * 2 + 1] = 0.0;
+                for (i32 i = v * 1024; i < v * 1024 + 1024; ++i)
+                    ens_buf[i] = 0.0;
+                ens_wp[v] = 0.0;
+                ens_p1[v] = 0.0;
+                ens_p2[v] = 0.0;
+                nes_phase[v] = 0.0;
+                nes_step[v] = 0.0;
+                nes_asc[v] = 1.0;
+                nes_ns[v] = 0.0;
+                nes_f[v] = 0.001;
+                arp_mode[v] = 0.0;
+                arp_range[v] = 1.0;
+                arp_note[v] = 0.0;
+                arp_octave[v] = 0.0;
+                arp_dir[v] = 1.0;
+                chip_pq[v] = 0.0;
+                chip_env[v] = 0.0;
+                chip_aux_env[v] = 0.0;
             }
         }
     }
@@ -31757,6 +31899,522 @@ component atek_macro
         }
     }
 
+    // ---- ChordBank pieces shared by the string machine and the chiptune ----
+    // stmlib HysteresisQuantizer2(11 steps, 0.075) on HARMONICS; returns the chord.
+    i32 chord_select(i32 v, f64 p_harmonics)
+    {
+        f64 value = p_harmonics * 1.02 * 11.0 - 0.5;
+        f64 hysteresis_sign = 1.0;
+        if (value > chord_q[v])
+            hysteresis_sign = -1.0;
+        i32 q = (floor(value + hysteresis_sign * 0.075 + 0.5)).i32;
+        if (q < 0)
+            q = 0;
+        if (q > 10)
+            q = 10;
+        chord_q[v] = (q).f64;
+        return q;
+    }
+
+    // ChordBank::Sort: the chord's ratios folded under 2 and sorted, into chip_sorted[v * 4 ...].
+    void chord_sort(i32 v)
+    {
+        i32 q = (chord_q[v]).i32;
+        for (i32 i = 0; i < 4; ++i)
+        {
+            f64 r = s2r(chord_semis[q * 4 + i]);
+            for (i32 k = 0; k < 4; ++k)
+            {
+                if (r > 2.0)
+                    r = r * 0.5;
+            }
+            chip_sorted[v * 4 + i] = r;
+        }
+        for (i32 i = 0; i < 3; ++i)
+        {
+            for (i32 j = 0; j < 3 - i; ++j)
+            {
+                f64 a = chip_sorted[v * 4 + j];
+                f64 c = chip_sorted[v * 4 + j + 1];
+                if (a > c)
+                {
+                    chip_sorted[v * 4 + j] = c;
+                    chip_sorted[v * 4 + j + 1] = a;
+                }
+            }
+        }
+    }
+
+    i32 chord_num_notes(i32 q)
+    {
+        i32 count = 0;
+        for (i32 j = 0; j < 4; ++j)
+        {
+            f64 c = chord_semis[q * 4 + j];
+            if (c != 0.01 && c != 7.01 && c != 11.99 && c != 12.0)
+                count += 1;
+        }
+        return count;
+    }
+
+    // ---- StringMachineEngine: four divide-down organ voices (odd ones on AUX), two naive SVFs and
+    // the Ensemble chorus. ----
+    f64 naive_svf_lp(i32 k, f64 x, f64 f)
+    {
+        f64 notch = x - nsvf_bp[k];
+        nsvf_lp[k] = nsvf_lp[k] + f * nsvf_bp[k];
+        f64 hp = notch - nsvf_lp[k];
+        nsvf_bp[k] = nsvf_bp[k] + f * hp;
+        return nsvf_lp[k];
+    }
+
+    f64 sine_raw(f64 phase)
+    {
+        return sin(6.283185307179586 * floor(phase / 8388608.0) / 512.0);
+    }
+
+    f64 wrap_u32(f64 x)
+    {
+        if (x >= 4294967296.0)
+            return x - 4294967296.0;
+        return x;
+    }
+
+    f64 ensemble_read(i32 v, i32 base, f64 offset)
+    {
+        i32 oi = (floor(offset)).i32;
+        f64 of = offset - (oi).f64;
+        i32 wp = (ens_wp[v]).i32;
+        f64 a = ens_buf[v * 1024 + ((wp + oi + base) % 1024)];
+        f64 c = ens_buf[v * 1024 + ((wp + oi + base + 1) % 1024)];
+        return a + (c - a) * of;
+    }
+
+    void ensemble_process(i32 v, i32 b, f64 amount, f64 depth)
+    {
+        f64 dry = 1.0 - amount * 0.5;
+        f64 a = depth * 160.0;
+        f64 bb = depth * 16.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 wp = ens_wp[v] - 1.0;
+            if (wp < 0.0)
+                wp = wp + 1024.0;
+            ens_wp[v] = wp;
+            ens_p1[v] = wrap_u32(ens_p1[v] + 67289.0);
+            ens_p2[v] = wrap_u32(ens_p2[v] + 589980.0);
+            f64 p1 = ens_p1[v];
+            f64 p2 = ens_p2[v];
+            f64 m1 = sine_raw(p1) * a + sine_raw(p2) * bb;
+            f64 m2 = sine_raw(wrap_u32(p1 + 1417339207.0)) * a + sine_raw(wrap_u32(p2 + 1417339207.0)) * bb;
+            f64 m3 = sine_raw(wrap_u32(p1 + 2834678415.0)) * a + sine_raw(wrap_u32(p2 + 2834678415.0)) * bb;
+            i32 w = (wp).i32;
+            ens_buf[v * 1024 + w] = block_out[b + n];
+            ens_buf[v * 1024 + ((w + 512) % 1024)] = block_aux[b + n];
+            f64 wet = (ensemble_read(v, 0, m1 + 192.0) + ensemble_read(v, 0, m2 + 192.0) + ensemble_read(v, 512, m3 + 192.0)) * 0.33;
+            f64 left = wet * amount + block_out[b + n] * dry;
+            wet = (ensemble_read(v, 512, m1 + 192.0) + ensemble_read(v, 512, m2 + 192.0) + ensemble_read(v, 0, m3 + 192.0)) * 0.33;
+            block_aux[b + n] = wet * amount + block_aux[b + n] * dry;
+            block_out[b + n] = left;
+        }
+    }
+
+    void render_string_machine(i32 v, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        chord_morph_lp[v] = chord_morph_lp[v] + 0.1 * (p_morph - chord_morph_lp[v]);
+        i32 q = chord_select(v, p_harmonics);
+        f64 registration = fmax(chord_morph_lp[v], 0.0) * 9.999;
+        i32 ri = (floor(registration)).i32;
+        f64 rf = registration - (ri).f64;
+        for (i32 i = 0; i < 6; ++i)
+        {
+            f64 a = sm_registrations[ri * 6 + i];
+            f64 c = sm_registrations[(ri + 1) * 6 + i];
+            chord_harm[i] = a + (c - a) * rf;
+        }
+        chord_harm[6] = 0.0;
+        for (i32 n = 0; n < 12; ++n)
+        {
+            block_out[b + n] = 0.0;
+            block_aux[b + n] = 0.0;
+        }
+        f64 f0 = note_to_frequency(note, fs) * 0.998;
+        for (i32 k = 0; k < 4; ++k)
+        {
+            f64 note_f0 = f0 * s2r(chord_semis[q * 4 + k]);
+            f64 gain = 0.25 * clamp_f(4.0 - note_f0 * 32.0, 0.0, 1.0);
+            string_synth_render(v * 5 + k, note_f0, gain, b, k == 1 || k == 3);
+        }
+        f64 cutoff = 2.2 * f0 * s2r(120.0 * p_timbre);
+        f64 f_l = 6.283185307179586 * fmin(cutoff, 0.158);
+        f64 f_r = 6.283185307179586 * fmin(cutoff * 1.5, 0.158);
+        for (i32 n = 0; n < 12; ++n)
+        {
+            f64 l = naive_svf_lp(v * 2, block_out[b + n], f_l);
+            f64 r = naive_svf_lp(v * 2 + 1, block_aux[b + n], f_r);
+            block_out[b + n] = 0.66 * l + 0.33 * r;
+            block_aux[b + n] = 0.66 * r + 0.33 * l;
+        }
+        ensemble_process(v, b, fabs(p_timbre - 0.5) * 2.0, 0.35 + 0.65 * p_timbre);
+    }
+
+    // ---- ChiptuneEngine: SuperSquareOscillators (k = voice * 5 + note), a 5-bit NES triangle bass
+    // and, with a trigger, an arpeggiator and its own envelope. ----
+    void super_square_render(i32 k, f64 frequency_in, f64 shape, i32 b, bool to_aux)
+    {
+        f64 master_frequency = fmin(frequency_in, 0.25);
+        f64 frequency = frequency_in;
+        if (shape < 0.5)
+            frequency = frequency * (0.51 + 0.98 * shape);
+        else
+            frequency = frequency * (1.0 + 16.0 * (shape - 0.5) * (shape - 0.5));
+        frequency = fmin(frequency, 0.25);
+        f64 d_mf = (master_frequency - sq_mf[k]) / 12.0;
+        f64 d_sf = (frequency - sq_sf[k]) / 12.0;
+        f64 next_sample = sq_ns[k];
+        for (i32 n = 0; n < 12; ++n)
+        {
+            bool reset = false;
+            bool transition_during_reset = false;
+            f64 reset_time = 0.0;
+            f64 this_sample = next_sample;
+            next_sample = 0.0;
+            sq_mf[k] = sq_mf[k] + d_mf;
+            sq_sf[k] = sq_sf[k] + d_sf;
+            f64 mf = sq_mf[k];
+            f64 sf = sq_sf[k];
+            bool high = sq_high[k] > 0.5;
+            sq_mp[k] = sq_mp[k] + mf;
+            if (sq_mp[k] >= 1.0)
+            {
+                sq_mp[k] = sq_mp[k] - 1.0;
+                reset_time = sq_mp[k] / mf;
+                f64 slave_phase_at_reset = sq_sp[k] + (1.0 - reset_time) * sf;
+                reset = true;
+                if (slave_phase_at_reset >= 1.0)
+                {
+                    slave_phase_at_reset = slave_phase_at_reset - 1.0;
+                    transition_during_reset = true;
+                }
+                if (!high && slave_phase_at_reset >= 0.5)
+                    transition_during_reset = true;
+                f64 value = 0.0;
+                if (slave_phase_at_reset >= 0.5)
+                    value = 1.0;
+                this_sample = this_sample - value * this_blep(reset_time);
+                next_sample = next_sample - value * next_blep(reset_time);
+            }
+            sq_sp[k] = sq_sp[k] + sf;
+            bool going = transition_during_reset || !reset;
+            for (i32 it = 0; it < 4; ++it)
+            {
+                if (going && !high)
+                {
+                    if (sq_sp[k] < 0.5)
+                        going = false;
+                    else
+                    {
+                        f64 t = (sq_sp[k] - 0.5) / sf;
+                        this_sample = this_sample + this_blep(t);
+                        next_sample = next_sample + next_blep(t);
+                        high = true;
+                    }
+                }
+                if (going && high)
+                {
+                    if (sq_sp[k] < 1.0)
+                        going = false;
+                    else
+                    {
+                        sq_sp[k] = sq_sp[k] - 1.0;
+                        f64 t = sq_sp[k] / sf;
+                        this_sample = this_sample - this_blep(t);
+                        next_sample = next_sample - next_blep(t);
+                        high = false;
+                    }
+                }
+            }
+            if (reset)
+            {
+                sq_sp[k] = reset_time * sf;
+                high = false;
+            }
+            sq_high[k] = 0.0;
+            if (high)
+                sq_high[k] = 1.0;
+            if (sq_sp[k] >= 0.5)
+                next_sample = next_sample + 1.0;
+            if (to_aux)
+                block_aux[b + n] = 2.0 * this_sample - 1.0;
+            else
+                block_out[b + n] = 2.0 * this_sample - 1.0;
+        }
+        sq_ns[k] = next_sample;
+    }
+
+    void nes_triangle_render(i32 v, f64 frequency_in, i32 b)
+    {
+        f64 scale = 4.0 / 30.0;
+        f64 frequency = fmin(frequency_in, 0.25);
+        f64 d_f = (frequency - nes_f[v]) / 12.0;
+        f64 next_sample = nes_ns[v];
+        for (i32 n = 0; n < 12; ++n)
+        {
+            nes_f[v] = nes_f[v] + d_f;
+            f64 f = nes_f[v];
+            nes_phase[v] = nes_phase[v] + f;
+            f64 fade_to_tri = clamp_f((f - 0.5 / 32.0) * 64.0, 0.0, 1.0);
+            f64 nes_gain = 1.0 - fade_to_tri;
+            f64 tri_gain = fade_to_tri * 2.0 / scale;
+            f64 this_sample = next_sample;
+            next_sample = 0.0;
+            if (nes_asc[v] > 0.5 && nes_phase[v] >= 0.5)
+            {
+                f64 discontinuity = 4.0 * f * tri_gain;
+                if (discontinuity != 0.0)
+                {
+                    f64 t = (nes_phase[v] - 0.5) / f;
+                    this_sample = this_sample - this_integrated_blep(t) * discontinuity;
+                    next_sample = next_sample - next_integrated_blep(t) * discontinuity;
+                }
+                nes_asc[v] = 0.0;
+            }
+            i32 next_step = (floor(nes_phase[v] * 32.0)).i32;
+            if (next_step != (nes_step[v]).i32)
+            {
+                bool wrap = false;
+                if (next_step >= 32)
+                {
+                    nes_phase[v] = nes_phase[v] - 1.0;
+                    next_step = next_step - 32;
+                    wrap = true;
+                }
+                f64 discontinuity = -1.0;
+                if (next_step < 16)
+                    discontinuity = 1.0;
+                if (next_step == 0 || next_step == 16)
+                    discontinuity = 0.0;
+                discontinuity = discontinuity * nes_gain;
+                if (discontinuity != 0.0)
+                {
+                    f64 frac = nes_phase[v] * 32.0 - (next_step).f64;
+                    f64 t = frac / (f * 32.0);
+                    this_sample = this_sample + this_blep(t) * discontinuity;
+                    next_sample = next_sample + next_blep(t) * discontinuity;
+                }
+                if (wrap)
+                {
+                    f64 d2 = 4.0 * f * tri_gain;
+                    if (d2 != 0.0)
+                    {
+                        f64 t = nes_phase[v] / f;
+                        this_sample = this_sample + this_integrated_blep(t) * d2;
+                        next_sample = next_sample + next_integrated_blep(t) * d2;
+                    }
+                    nes_asc[v] = 1.0;
+                }
+            }
+            nes_step[v] = (next_step).f64;
+            f64 level = (31 - next_step).f64;
+            if (next_step < 16)
+                level = (next_step).f64;
+            next_sample = next_sample + nes_gain * level;
+            if (nes_phase[v] < 0.5)
+                next_sample = next_sample + tri_gain * 2.0 * nes_phase[v];
+            else
+                next_sample = next_sample + tri_gain * (2.0 - 2.0 * nes_phase[v]);
+            block_aux[b + n] = this_sample * scale - 1.0;
+        }
+        nes_ns[v] = next_sample;
+    }
+
+    void arpeggiator_clock(i32 v, i32 num_notes)
+    {
+        i32 mode = (arp_mode[v]).i32;
+        i32 rng_range = (arp_range[v]).i32;
+        i32 note = (arp_note[v]).i32;
+        i32 octave = (arp_octave[v]).i32;
+        i32 direction = (arp_dir[v]).i32;
+        if (num_notes == 1 && rng_range == 1)
+        {
+            note = 0;
+            octave = 0;
+        }
+        else if (mode == 3)
+        {
+            bool searching = true;
+            for (i32 it = 0; it < 64; ++it)
+            {
+                if (searching)
+                {
+                    random_float();
+                    f64 w = rng;
+                    i32 o = (floor(w / 16.0)).i32 % rng_range;
+                    i32 nn = (floor(w / 1048576.0)).i32 % num_notes;
+                    if (o != octave || nn != note)
+                    {
+                        octave = o;
+                        note = nn;
+                        searching = false;
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (mode == 0)
+                direction = 1;
+            if (mode == 1)
+                direction = -1;
+            note = note + direction;
+            bool done = false;
+            for (i32 it = 0; it < 4; ++it)
+            {
+                if (!done)
+                {
+                    done = true;
+                    if (note >= num_notes || note < 0)
+                    {
+                        octave = octave + direction;
+                        note = num_notes - 1;
+                        if (direction > 0)
+                            note = 0;
+                    }
+                    if (octave >= rng_range || octave < 0)
+                    {
+                        octave = rng_range - 1;
+                        if (direction > 0)
+                            octave = 0;
+                        if (mode == 2)
+                        {
+                            direction = -direction;
+                            note = num_notes - 2;
+                            if (direction > 0)
+                                note = 1;
+                            octave = rng_range - 1;
+                            if (direction > 0)
+                                octave = 0;
+                            done = false;
+                        }
+                    }
+                }
+            }
+        }
+        arp_note[v] = (note).f64;
+        arp_octave[v] = (octave).f64;
+        arp_dir[v] = (direction).f64;
+    }
+
+    void render_chiptune(i32 v, bool trigger, bool clocked, f64 envelope_shape, f64 note, f64 p_harmonics, f64 p_timbre, f64 p_morph, f64 fs)
+    {
+        i32 b = v * 12;
+        f64 f0 = note_to_frequency(note, fs);
+        f64 shape = p_morph * 0.995;
+        f64 root_transposition = 1.0;
+        if (clocked)
+        {
+            if (trigger)
+            {
+                i32 q = chord_select(v, p_harmonics);
+                chord_sort(v);
+                f64 value = p_timbre * 12.0 - 0.5;
+                f64 hysteresis_sign = 1.0;
+                if (value > chip_pq[v])
+                    hysteresis_sign = -1.0;
+                i32 pattern = (floor(value + hysteresis_sign * 0.075 + 0.5)).i32;
+                if (pattern < 0)
+                    pattern = 0;
+                if (pattern > 11)
+                    pattern = 11;
+                chip_pq[v] = (pattern).f64;
+                arp_mode[v] = (pattern / 3).f64;
+                i32 octaves = pattern % 3;
+                arp_range[v] = 1.0;
+                if (octaves == 1)
+                    arp_range[v] = 2.0;
+                if (octaves == 2)
+                    arp_range[v] = 4.0;
+                arpeggiator_clock(v, chord_num_notes(q));
+                chip_env[v] = 1.0;
+            }
+            f64 octave = 1.0;
+            for (i32 j = 0; j < 3; ++j)
+            {
+                if (j < (arp_octave[v]).i32)
+                    octave = octave * 2.0;
+            }
+            f64 note_f0 = f0 * chip_sorted[v * 4 + (arp_note[v]).i32] * octave;
+            root_transposition = octave;
+            super_square_render(v * 5, note_f0, shape, b, false);
+        }
+        else
+        {
+            i32 q = chord_select(v, p_harmonics);
+            // ChordBank::ComputeChordInversion on TIMBRE (unsmoothed here)
+            f64 inversion = p_timbre * 20.0;
+            i32 ii = (floor(inversion)).i32;
+            f64 fr = inversion - (ii).f64;
+            i32 rotations = ii / 4;
+            i32 rotated = ii % 4;
+            for (i32 i = 0; i < 4; ++i)
+            {
+                f64 base_ratio = s2r(chord_semis[q * 4 + i]);
+                i32 octaves = (3 + ii - i) / 4;
+                f64 transposition = 0.25;
+                for (i32 j = 0; j < 6; ++j)
+                {
+                    if (j < octaves)
+                        transposition = transposition * 2.0;
+                }
+                i32 target = (i - rotations + 5) % 5;
+                i32 previous = (target + 4) % 5;
+                if (i == rotated)
+                {
+                    chord_ratio[v * 5 + target] = base_ratio * transposition;
+                    chord_ratio[v * 5 + previous] = base_ratio * transposition * 2.0;
+                    chord_amp[v * 5 + previous] = 0.25 * fr;
+                    chord_amp[v * 5 + target] = 0.25 * (1.0 - fr);
+                }
+                else if (i < rotated)
+                {
+                    chord_ratio[v * 5 + previous] = base_ratio * transposition;
+                    chord_amp[v * 5 + previous] = 0.25;
+                }
+                else
+                {
+                    chord_ratio[v * 5 + target] = base_ratio * transposition;
+                    chord_amp[v * 5 + target] = 0.25;
+                }
+            }
+            for (i32 n = 0; n < 12; ++n)
+                block_out[b + n] = 0.0;
+            for (i32 k = 0; k < 5; ++k)
+            {
+                f64 amp = chord_amp[v * 5 + k];
+                if (k == 1 || k == 3)
+                    amp = -amp;
+                super_square_render(v * 5 + k, f0 * chord_ratio[v * 5 + k], shape, b, true);
+                for (i32 n = 0; n < 12; ++n)
+                    block_out[b + n] = block_out[b + n] + block_aux[b + n] * amp;
+            }
+        }
+        nes_triangle_render(v, f0 * 0.5 * root_transposition, b);
+        if (clocked)
+        {
+            f64 sh = fabs(envelope_shape);
+            f64 env_decay = 1.0 - 2.0 / fs * s2r(60.0 * sh) * sh;
+            f64 aux_envelope_amount = clamp_f(envelope_shape * 20.0, 0.0, 1.0);
+            for (i32 n = 0; n < 12; ++n)
+            {
+                chip_aux_env[v] = chip_aux_env[v] + 0.01 * (aux_envelope_amount - chip_aux_env[v]);
+                chip_env[v] = chip_env[v] * env_decay;
+                block_out[b + n] = block_out[b + n] * chip_env[v];
+                block_aux[b + n] = block_aux[b + n] * (1.0 + chip_aux_env[v] * (chip_env[v] - 1.0));
+            }
+        }
+    }
+
     // Note plus a frequency offset in Hz, back in semitones.
     f64 shift_hz(f64 note, f64 hz)
     {
@@ -31893,7 +32551,7 @@ component atek_macro
 
             // Engine change: Plaits resets the engine and the post-processors' limiters.
             i32 e = engine;
-            if (e < 0 || e > 17)
+            if (e < 0 || e > 19)
                 e = 0;
             if (e != current_engine)
             {
@@ -31927,7 +32585,12 @@ component atek_macro
             decay_env = decay_env * (1.0 - short_decay * 2.0);
 
             f64 p_harmonics = k_harmonics;
-            f64 p_timbre = apply_modulation(k_timbre, k_timbre_env, triggered, decay_env, 0.0, 0.0, 1.0);
+            // Chiptune with a trigger: no internal envelope on TIMBRE, its attenuverter shapes the
+            // engine's own envelope instead (Plaits' voice.cc).
+            f64 timbre_envelope = decay_env;
+            if (e == 19 && triggered)
+                timbre_envelope = 0.0;
+            f64 p_timbre = apply_modulation(k_timbre, k_timbre_env, triggered, timbre_envelope, 0.0, 0.0, 1.0);
             f64 p_morph = apply_modulation(k_morph, k_morph_env, triggered, decay_env, 0.0, 0.0, 1.0);
             f64 note_f = 0.0;
             for (i32 v = 0; v < voices; ++v)
@@ -31973,6 +32636,10 @@ component atek_macro
                     render_wavetable(v, p_note, p_harmonics, p_timbre, p_morph, fs);
                 else if (e == 17)
                     render_wave_terrain(v, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 18)
+                    render_string_machine(v, p_note, p_harmonics, p_timbre, p_morph, fs);
+                else if (e == 19)
+                    render_chiptune(v, triggered && rising_edge, triggered, k_timbre_env, p_note, p_harmonics, p_timbre, p_morph, fs);
                 else
                     set_virtual_analog(v, p_note, p_harmonics, p_timbre, p_morph, fs);
             }
@@ -32035,9 +32702,14 @@ component atek_macro
                 engine_out_gain = 0.7;
                 engine_aux_gain = 0.7;
             }
+            else if (e == 19)
+            {
+                engine_out_gain = 0.5;
+                engine_aux_gain = 0.5;
+            }
 
             // ---- low-pass gate (string, modal and the drums have their own envelope: already_enveloped) ----
-            lpg_bypass = !triggered || (e >= 3 && e <= 7);
+            lpg_bypass = !triggered || (e >= 3 && e <= 7) || e == 19;
             if (!lpg_bypass)
             {
                 f64 hf = k_colour;

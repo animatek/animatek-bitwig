@@ -22,7 +22,7 @@ PARAMETERS = [
     ("idx", "Engine", "ENGINE", "engine", ["Virtual Analog", "Waveshaping", "FM", "String", "Modal", "Bass Drum", "Snare", "Hi-Hat",
       "Swarm", "Particle", "Noise",
       "VA Filter", "Phase Distortion", "Additive", "Grain",
-      "Chords", "Wavetable", "Wave Terrain"],
+      "Chords", "Wavetable", "Wave Terrain", "String Machine", "Chiptune"],
      "Synthesis engine", 0),
     OscillatorPitch.SEMITONES,
     OscillatorPitch.RATIO,
