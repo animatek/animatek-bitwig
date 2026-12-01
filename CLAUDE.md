@@ -102,6 +102,25 @@ borrar y deshacer. Edita el `layout.json` del device, del que `document.py` cons
 "Guardar y construir" ademas corre `build.py`. Despues, reiniciar Bitwig desde Patchbay.
 Los estilos y colores validos estan en `document.py` (POPUP_HEADER, KNOB_MAIN...).
 
+Para el modulo de The Grid, usa `tools/panel-editor.sh devices-src/atek303-accent-env`.
+Su panel plano permite mover y ajustar knobs, conectores, grafica y flecha de modulacion.
+El editor tambien cambia iconos, textos y colores. «Guardar y construir» genera
+`build/devices/ATEK303 Accent Env.bwmodule` para el siguiente arranque desde Patchbay.
+
+**Modulos del Grid (aprendido con la AD303, 2026-12-01; probado en Bitwig):**
+- **Pre-cord** = `device_input_proxy_atom` (3300) con `device_source_ID#9794` = `GATE_IN`,
+  `PITCH_IN`, `PHASE_IN` o `VELOCITY_IN` (los cuatro que hay en la 6.1.7), `channel_count` 6.
+  Da esa señal de la voz sin cable. El interruptor, como en el AD de fabrica, es un
+  `boolean_value_atom` llamado `GATE` (va tambien en `amount_control#10555`) con un
+  `toggle_button_panel_item` con icono; el Nitro elige entre el pre-cord y el conector.
+- **Un modulo del Grid se copia dentro del proyecto** al meterlo: tras reconstruir hay que
+  subir `revision` en `bitwig-project.json`, **borrarlo del Grid y volver a meterlo**.
+- **La grafica (5512) recibe la suma de las voces** que suenan. La AD303 manda un 1 por voz para
+  dividir; polarity usa `last_voice_audio_atom` (2077) delante, sin probar aqui.
+- `build.py --lab` hace una copia con otro UUID para probar piezas nuevas sin tocar proyectos.
+- El shader se puede dibujar en local con el `skia` del `.venv` (`RuntimeEffect`, anteponiendo
+  `uniform float3 iResolution;`) antes de abrir Bitwig.
+
 ## Piezas nuevas: primero en el Lab
 
 Bitwig reabre al arrancar el ultimo proyecto (el «303» de Javier, con ATEK303 dentro). Un campo

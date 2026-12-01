@@ -1,0 +1,145 @@
+struct EnvelopeChannel
+{
+    bool gate_high = false;
+    f64 envelope = 0.0;
+    f64 attack_step = 0.0;
+    f64 decay_factor = 0.0;
+    f64 accent_gain = 0.0;
+    f64 accent_fast = 0.0;
+    f64 accent_slow = 0.0;
+    f64 sweep = 0.0;
+    f64 time = 1000.0;
+    bool accented = false;
+}
+
+component atek303_accent_envelope
+{
+    audio_inport f32<2>[4] gate;
+    audio_inport f32<2>[4] accent_cv;
+    audio_inport f32 decay = 0.4;
+    audio_inport f32 accent = 0.5;
+    audio_inport f32<2>[4] audio_in;
+    audio_inport f32 attack_ms = 0.0;
+    audio_outport f32<2>[4] envelope_out;
+    audio_outport f32<4> display;
+    audio_outport f32<2>[4] audio_out;
+    audio_outport f32<2>[4] accent_out;
+    audio_outport f32 modulation_out;
+    // Pre-cord: the voice's note gate, from a device_input_proxy_atom (GATE_IN).
+    audio_inport f32<2>[4] gate_precord;
+    // On: trigger from the note gate. Off: trigger from the Gate jack.
+    value_inport bool use_precord;
+
+    EnvelopeChannel[2] channels;
+
+    init
+    {
+        EnvelopeChannel initial;
+        channels[0] = initial;
+        channels[1] = initial;
+    }
+
+    process
+    {
+        // The Grid sends four stereo frames per base-rate sample.
+        f64 rate = 4.0 * (EC.samplerate).f64;
+        f64 fast_loss = 1.0 / (0.100 * rate);
+        f64 slow_loss = 1.0 / (0.450 * rate);
+        f64 sweep_factor = exp(-1.0 / (0.015 * rate));
+        f64 decay_knob = fmin(1.0, fmax(0.0, (decay).f64));
+        f64 accent_knob = fmin(1.0, fmax(0.0, (accent).f64));
+        f64 attack_seconds = 0.001 * fmin(500.0, fmax(0.0, (attack_ms).f64));
+        f32<2>[4] envelope_buffer;
+        f32<2>[4] audio_buffer;
+        f32<2>[4] accent_buffer;
+
+        for (i32 frame = 0; frame < 4; ++frame)
+        {
+            f32<2> envelope_frame = 0.0;
+            f32<2> accent_output_frame = 0.0;
+            f32<2> gate_frame = gate[frame];
+            if (use_precord)
+                gate_frame = gate_precord[frame];
+            f32<2> accent_frame = accent_cv[frame];
+            for (i32 channel = 0; channel < 2; ++channel)
+            {
+                EnvelopeChannel state = channels[channel];
+                state.accent_fast = state.accent_fast - state.accent_fast * fast_loss;
+                state.accent_slow = state.accent_slow - state.accent_slow * slow_loss;
+
+                bool high = gate_frame[channel] >= 0.5;
+                if (high && !state.gate_high)
+                {
+                    // Same time constants and accent memory as ATEK303's filter envelope.
+                    // The decay time is measured to 10%: 200 ms to 2.5 s.
+                    f64 tau = 0.08685889638065036;
+                    state.accent_gain = 0.0;
+                    state.time = 0.0;
+                    state.accented = accent_frame[channel] >= 0.5;
+                    if (accent_frame[channel] >= 0.5)
+                    {
+                        f64 memory = 0.5 * (state.accent_fast + state.accent_slow);
+                        state.accent_gain = fmin(1.0, accent_knob * (1.0 + 0.8 * memory));
+                        state.accent_fast = fmin(1.0, state.accent_fast + 0.55);
+                        state.accent_slow = fmin(1.0, state.accent_slow + 0.55);
+                    }
+                    else
+                    {
+                        tau = tau * pow(12.5, decay_knob);
+                    }
+                    state.decay_factor = exp(-1.0 / (tau * rate));
+                    state.envelope = 1.0;
+                    state.attack_step = 0.0;
+                    if (attack_seconds > 0.0)
+                    {
+                        state.envelope = 0.0;
+                        state.attack_step = fmin(1.0, 1.0 / (attack_seconds * rate));
+                    }
+                }
+                state.gate_high = high;
+
+                f64 sweep_in = 0.0;
+                if (state.accent_gain > 0.0)
+                    sweep_in = state.envelope;
+                state.sweep = sweep_in + sweep_factor * (state.sweep - sweep_in);
+                f64 accent_sweep = state.accent_gain * state.sweep;
+                // As in Open303, the accent sweep adds on top of the envelope: no clipping.
+                // An isolated full accent peaks at 1.436 after 21 ms.
+                f64 level = fmax(0.0, state.envelope + accent_sweep);
+                state.time = fmin(1000.0, state.time + 1.0 / rate);
+                envelope_frame[channel] = (level).f32;
+                accent_output_frame[channel] = (accent_sweep).f32;
+                if (state.attack_step > 0.0)
+                {
+                    state.envelope = fmin(1.0, state.envelope + state.attack_step);
+                    if (state.envelope >= 1.0)
+                        state.attack_step = 0.0;
+                }
+                else
+                {
+                    state.envelope = state.envelope * state.decay_factor;
+                }
+                channels[channel] = state;
+            }
+            envelope_buffer[frame] = envelope_frame;
+            audio_buffer[frame] = audio_in[frame] * envelope_frame;
+            accent_buffer[frame] = accent_output_frame;
+        }
+        envelope_out = envelope_buffer;
+        audio_out = audio_buffer;
+        accent_out = accent_buffer;
+        // Grid jacks are stereo and oversampled. Parameter modulation is mono at base rate.
+        f32<2> last_frame = envelope_buffer[3];
+        // Scaled so a full accent reaches 1 and the accent stays visible on the target.
+        modulation_out = fmin(1.0, 0.3481 * (last_frame[0] + last_frame[1]));
+        // The panel draws isolated notes at the current settings, plus where the
+        // left channel's note is now: seconds since its trigger, negative if accented.
+        // The Grid sums this across playing voices, so x counts them: N <= x < 1.1 N.
+        // The other knob values divide by N; the playhead is only drawn for one voice.
+        EnvelopeChannel shown = channels[0];
+        f64 playhead = shown.time;
+        if (shown.accented)
+            playhead = -0.0001 - playhead;
+        display = <(1.0 + 0.2 * attack_seconds).f32, (decay_knob).f32, (accent_knob).f32, (playhead).f32>;
+    }
+}

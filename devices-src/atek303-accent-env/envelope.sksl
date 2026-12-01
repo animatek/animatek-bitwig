@@ -1,0 +1,132 @@
+// Green: a normal note. White: an isolated accented note, whose sweep adds on top
+// of the envelope as in Open303 (up to 1.436 at full accent). The dot follows the
+// note that is playing now.
+// audioLow = (1 + 0.2 attack seconds, decay knob, accent knob, playhead). The
+// playhead is seconds since the trigger, negative for an accented note. The Grid
+// sums the voices that are playing: x then holds their count N, with x < 1.1 N.
+uniform float4 audioLow;
+
+const float accentTau = 0.0868589;
+const float sweepTau = 0.015;
+// Time axis: logarithmic below warpTime, so the attack and the 21 ms accent rise
+// get room instead of sticking to the left edge.
+const float warpTime = 0.15;
+const half3 normalColor = half3(0.180, 0.741, 0.580);
+const half3 accentColor = half3(0.940, 0.940, 0.940);
+
+float2 curves(float time, float normalTau, float accent, float attack) {
+    float rampTime = min(time, attack);
+    float rampDuration = max(attack, 0.000001);
+    float ramp = rampTime / rampDuration;
+    float rampSweep = max(0.0, ramp - sweepTau / rampDuration * (1.0 - exp(-rampTime / sweepTau)));
+    if (time < attack) {
+        return float2(ramp, ramp + accent * rampSweep);
+    }
+
+    float tailTime = time - attack;
+    float normal = exp(-tailTime / normalTau);
+    float shortDecay = exp(-tailTime / accentTau);
+    float tailSweep = exp(-tailTime / sweepTau);
+    float sweep = rampSweep * tailSweep + (shortDecay - tailSweep) / (1.0 - sweepTau / accentTau);
+    return float2(normal, shortDecay + accent * sweep);
+}
+
+float segmentDistance(float2 point, float2 start, float2 end) {
+    float2 direction = end - start;
+    float position = clamp(dot(point - start, direction) / max(dot(direction, direction), 0.0001), 0.0, 1.0);
+    return length(point - start - position * direction);
+}
+
+float2 traceDistance(float2 point, float x0, float x1, float2 y0, float2 y1) {
+    return float2(segmentDistance(point, float2(x0, y0.x), float2(x1, y1.x)),
+                  segmentDistance(point, float2(x0, y0.y), float2(x1, y1.y)));
+}
+
+float coverage(float distance, float radius) {
+    return 1.0 - smoothstep(radius - 0.5, radius + 0.5, distance);
+}
+
+half4 paint(half4 background, half3 color, float opacity) {
+    return mix(background, half4(color, 1.0), half(opacity));
+}
+
+half4 main(float2 fragCoord) {
+    float4 data = audioLow;
+    // Zeros before the first block, or anything out of range (NaN fails every
+    // comparison), fall back to the defaults with no playhead.
+    float voices = floor(data.x + 0.0001);
+    float3 knobs = voices >= 1.0 ? float3(data.yz, 5.0 * (data.x / voices - 1.0)) / float3(voices, voices, 1.0)
+                                 : float3(-1.0);
+    bool valid = knobs.x >= 0.0 && knobs.x <= 1.0 && knobs.y >= 0.0 && knobs.y <= 1.0
+              && knobs.z >= -0.001 && knobs.z <= 0.501;
+    knobs = valid ? float3(knobs.xy, clamp(knobs.z, 0.0, 0.5)) : float3(0.4, 0.5, 0.0);
+    // One dot needs one voice: with overlapping notes the summed playhead means nothing.
+    float playhead = valid && voices == 1.0 ? data.w : 1000.0;
+    float normalTau = accentTau * pow(12.5, knobs.x);
+    float accent = knobs.y;
+    float attack = knobs.z;
+    // At 10% the fast RC term has already decayed, so use the remaining exponential.
+    float2 decayTime = float2(normalTau * log(10.0),
+        accentTau * log(10.0 * (1.0 + accent / (1.0 - sweepTau / accentTau))));
+    float span = attack + max(1.0, max(decayTime.x, decayTime.y) * 1.14);
+    float warpRange = log(1.0 + span / warpTime);
+
+    float pointRadius = clamp(iResolution.y * 0.040, 2.4, 5.2);
+    float lineRadius = clamp(iResolution.y * 0.013, 1.0, 1.8);
+    float left = min(pointRadius + 2.0, iResolution.x * 0.19);
+    float right = iResolution.x - left;
+    float top = iResolution.y * 0.08;
+    float bottom = iResolution.y * 0.90;
+    // Headroom for the accent: 1.436 for a full isolated accent, more after a long
+    // attack, whose ramp the sweep follows closely.
+    float attackSweep = 1.0 - sweepTau / max(attack, 0.000001) * (1.0 - exp(-attack / sweepTau));
+    float peakLevel = 1.02 * max(1.0 + 0.4363 * accent, 1.0 + accent * max(0.0, attackSweep));
+    float unit = (bottom - top) / peakLevel;   // pixels per envelope level
+
+    half4 color = half4(0.0);
+    for (int level = 0; level <= 4; ++level) {
+        float y = bottom - unit * float(level) / 4.0;
+        float d = segmentDistance(fragCoord, float2(left, y), float2(right, y));
+        float opacity = level == 0 || level == 4 ? 0.33 : 0.22;
+        color = paint(color, half3(0.52, 0.55, 0.62), opacity * coverage(d, 0.70));
+    }
+
+    // Neighboring segments in pixel space, split at the attack peak.
+    float width = right - left;
+    float x = clamp(fragCoord.x, left, right);
+    float firstX = max(left, x - 1.6);
+    float lastX = min(right, x + 1.6);
+    float peakX = left + width * log(1.0 + attack / warpTime) / warpRange;
+    float splitX = clamp(peakX, firstX, lastX);
+    float firstT = warpTime * (exp((firstX - left) / width * warpRange) - 1.0);
+    float splitT = warpTime * (exp((splitX - left) / width * warpRange) - 1.0);
+    float lastT = warpTime * (exp((lastX - left) / width * warpRange) - 1.0);
+    float2 firstY = bottom - unit * curves(firstT, normalTau, accent, attack);
+    float2 splitY = bottom - unit * curves(splitT, normalTau, accent, attack);
+    float2 lastY = bottom - unit * curves(lastT, normalTau, accent, attack);
+    float2 distance = min(traceDistance(fragCoord, firstX, splitX, firstY, splitY),
+                          traceDistance(fragCoord, splitX, lastX, splitY, lastY));
+    float2 start = float2(left, bottom);
+    float2 peak = float2(peakX, bottom - unit);
+    if (attack == 0.0) {
+        float rise = segmentDistance(fragCoord, start, peak);
+        distance = min(distance, float2(rise));
+    }
+    color = paint(color, normalColor, coverage(distance.x, lineRadius));
+    color = paint(color, accentColor, coverage(distance.y, lineRadius));
+    color = paint(color, normalColor, coverage(length(fragCoord - start), pointRadius * 0.62));
+    color = paint(color, normalColor, coverage(length(fragCoord - peak), pointRadius * 0.80));
+
+    // The playing note.
+    bool accented = playhead < 0.0;
+    float noteTime = accented ? -playhead - 0.0001 : playhead;
+    if (noteTime < span) {
+        float2 levels = curves(noteTime, normalTau, accent, attack);
+        float2 dot = float2(left + width * log(1.0 + noteTime / warpTime) / warpRange,
+                            bottom - unit * (accented ? levels.y : levels.x));
+        float d = length(fragCoord - dot);
+        color = paint(color, accented ? accentColor : normalColor, coverage(d, pointRadius * 1.05));
+        color = paint(color, accented ? half3(0.11, 0.12, 0.14) : half3(0.94), coverage(d, pointRadius * 0.50));
+    }
+    return color;
+}

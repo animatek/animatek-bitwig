@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "projectId": "animatek.atek303-accent-env",
+  "name": "ATEK303 Accent Env",
+  "version": "0.5.0",
+  "revision": 10,
+  "surface": "grid-module",
+  "target": {"bitwigVersion": "6.1.7", "platform": "linux-x86_64"},
+  "identity": {
+    "uuid": "b403ea22-165b-4f46-819d-a54c07c9236f",
+    "creator": "Animatek",
+    "category": "Envelope"
+  },
+  "presentation": {
+    "description": "303-style envelope with adjustable attack, CV accents, a stereo VCA and a separate accent sweep output.",
+    "tags": "303 acid envelope attack decay accent vca animatek"
+  },
+  "sources": {"nitro": ["accent_env.nitro"], "sksl": ["envelope.sksl"]},
+  "output": {"path": "build/devices/ATEK303 Accent Env.bwmodule"}
+}

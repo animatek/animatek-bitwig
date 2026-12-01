@@ -1,0 +1,140 @@
+{
+  "panel": {
+    "width": 48,
+    "height": 35
+  },
+  "sections": [
+    {
+      "id": "main",
+      "items": [
+        {
+          "type": "label",
+          "text": "AD303",
+          "color": 3,
+          "x": 0,
+          "y": 1,
+          "w": 48,
+          "h": 4
+        },
+        {
+          "type": "modsource",
+          "x": 41,
+          "y": 1,
+          "w": 5,
+          "h": 2
+        },
+        {
+          "type": "drawing",
+          "source": "envelope",
+          "x": 9,
+          "y": 4,
+          "w": 31,
+          "h": 15
+        },
+        {
+          "type": "knob",
+          "param": "ATTACK",
+          "size": 2,
+          "color": 4,
+          "x": 8,
+          "y": 21,
+          "w": 11,
+          "h": 13
+        },
+        {
+          "type": "knob",
+          "param": "DECAY",
+          "size": 2,
+          "color": 4,
+          "x": 20,
+          "y": 21,
+          "w": 11,
+          "h": 13
+        },
+        {
+          "type": "knob",
+          "param": "ACCENT",
+          "size": 2,
+          "color": 4,
+          "x": 32,
+          "y": 21,
+          "w": 11,
+          "h": 13
+        },
+        {
+          "type": "jack",
+          "port": "AUDIO_IN",
+          "x": 0,
+          "y": 6,
+          "w": 5,
+          "h": 5,
+          "color": 3
+        },
+        {
+          "type": "jack",
+          "port": "GATE",
+          "x": 0,
+          "y": 30,
+          "w": 5,
+          "h": 5
+        },
+        {
+          "type": "icon",
+          "icon": "device/gate",
+          "color": 2,
+          "tooltip": "GATE",
+          "x": 4,
+          "y": 31,
+          "w": 3,
+          "h": 3
+        },
+        {
+          "type": "jack",
+          "port": "ACCENT_CV",
+          "x": 0,
+          "y": 23,
+          "w": 5,
+          "h": 5,
+          "color": 6
+        },
+        {
+          "type": "icon",
+          "icon": "device/trigger",
+          "color": 6,
+          "tooltip": "ACCENT_CV",
+          "x": 4,
+          "y": 24,
+          "w": 4,
+          "h": 4
+        },
+        {
+          "type": "jack",
+          "port": "AUDIO_OUT",
+          "x": 43,
+          "y": 6,
+          "w": 5,
+          "h": 5,
+          "color": 3
+        },
+        {
+          "type": "jack",
+          "port": "ENVELOPE",
+          "x": 43,
+          "y": 23,
+          "w": 5,
+          "h": 5,
+          "color": 3
+        },
+        {
+          "type": "jack",
+          "port": "ACCENT_OUT",
+          "x": 43,
+          "y": 30,
+          "w": 5,
+          "h": 5,
+          "color": 6
+        }
+      ]
+    }
+  ]
+}
