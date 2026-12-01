@@ -25,28 +25,37 @@ Copy the theme's folder (for example `themes/animatek`) into the `components/` f
 | Device | Type | What it does |
 |---|---|---|
 | [ATEK303](devices/ATEK303.bwdevice) | Instrument | Monophonic acid bass synth with velocity accents and slide on overlapping notes. |
+| [ATEK303 Accent Env](devices/ATEK303%20Accent%20Env.bwmodule) (AD303) | Grid module | The ATEK303 filter envelope for The Grid: attack, decay and a 303 accent whose sweep adds on top of the envelope, as in Open303. Gate pre-cord like Bitwig's own envelopes, Accent CV input, a stereo VCA, a separate accent sweep output and a modulation arrow. The display draws a normal note in green and an accented one in white, with a dot that follows the note playing. |
 
-ATEK303 is a preview built for Bitwig Studio 6.1.7 on Linux. It requires Patchbay's **Framework: Nitro Devices**.
+Both are previews built for Bitwig Studio 6.1.7 on Linux. They require Patchbay's **Framework: Nitro Devices**.
 
-### Install ATEK303 with Patchbay Launcher
+### Install with Patchbay Launcher
 
 1. In **Sources → Active**, add `animatek/animatek-bitwig` as a **Devices** source with the folder `devices`. If you already added the repository for the theme, add a second entry for Devices.
-2. With Bitwig closed, open **Devices**, refresh the list, tick **ATEK303**, and click **Download ticked**.
-3. Start Bitwig 6.1.7 from Patchbay and search for **ATEK303** in Bitwig's device browser.
+2. With Bitwig closed, open **Devices**, refresh the list, tick **ATEK303** and/or **ATEK303 Accent Env**, and click **Download ticked**.
+3. Start Bitwig 6.1.7 from Patchbay. Search for **ATEK303** in Bitwig's device browser; **ATEK303 Accent Env** is in The Grid's module browser, under Envelope.
 
-### Install ATEK303 by hand
+### Install by hand
 
-Download [ATEK303.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303.bwdevice) into a folder listed in Patchbay's **Tools → Device Folders**. Start Bitwig from Patchbay.
+Download [ATEK303.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303.bwdevice) or [ATEK303 Accent Env.bwmodule](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303%20Accent%20Env.bwmodule) into a folder listed in Patchbay's **Tools → Device Folders**. Start Bitwig from Patchbay.
+
+### Updating a Grid module
+
+The Grid copies a module into your project when you insert it. After updating ATEK303 Accent Env, delete it from your Grid patch and insert it again to get the new version.
 
 ## Mods
 
-`mods/` will hold Patchbay mods. Nothing yet.
+| Mod | State | What it does |
+|---|---|---|
+| [`panel-modulation-colors`](mods/panel-modulation-colors) | Source only, experimental | Applies the colour chosen in our panel editor to a tagged native modulation arrow. Not packaged yet; build it with its `build.sh` against Bitwig 6.1.7 and Patchbay's modkit. |
 
 ## For contributors
 
 Each theme's `.bte` is generated: edit its `generar.py` and run `./instalar.sh`, which writes the `.bte` and copies the theme into the active Patchbay of Patchbay Launcher. Nothing from Bitwig (its jar, decompiled code or Patchbay's maps) goes into this repository.
 
 To rebuild ATEK303, use the toolchain described in [CLAUDE.md](CLAUDE.md) and run `python devices-src/atek303/build.py --no-install`. The output is `devices-src/atek303/build/linux-6.1.7/ATEK303.bwdevice`. Copy the verified build into `devices/` when updating the Launcher catalogue.
+
+To rebuild ATEK303 Accent Env, run `python devices-src/atek303-accent-env/build.py`; the output is `build/devices/ATEK303 Accent Env.bwmodule`. `--lab` builds a copy with its own UUID for trying new parts without touching existing projects. Its panel can be edited with `tools/panel-editor.sh devices-src/atek303-accent-env`.
 
 ## License
 
