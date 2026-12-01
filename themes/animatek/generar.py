@@ -184,8 +184,8 @@ TEMA = {
     "Meter Red": ROJO_S,
     "Meter Clipping": ROJO,
     "Meter Gain Reduction": AZUL_C,
-    "Meter Hitech": AZUL,
-    "Meter Hitech Background": a(AZUL, "1E"),
+    "Meter Hitech": "#477FB8",
+    "Meter Hitech Background": "#101B2A",
     "Meter Muted": TXT_5,
 
     # Modulacion: ambar
