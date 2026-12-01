@@ -17,6 +17,7 @@ from pathlib import Path
 
 from devices.common.document_graph import iter_owned_objects
 from devices.common.panel_helpers import connection, grid_layout, obj, value as v
+from shared.oscillator_pitch import OscillatorPitch
 
 # The Polymer look, picked from the Panel Lab (2026-11-27):
 POPUP_HEADER = 1          # popup 1: the name in colour with a small arrow, no box ("Union v")
@@ -24,7 +25,9 @@ POPUP_STEPPER = 6         # popup 6: "< LP 4 >", as Polymer's filter type
 KNOB_MAIN, KNOB_SMALL = 2, 1   # knob 2: light body (main knobs); knob 1 for the small ones
 FIELD_TEXT = 1            # field 1: bare coloured text ("0.00 st")
 BUTTONS_UNDERLINE = 6     # buttons 6: underlined choice ("0 -1 -2")
-TOGGLE_TEXT = 2           # tog 2: text only
+TOGGLE_BORDERLESS = 2
+TOGGLE_INSIDE_DISPLAY = 3  # as in Normalizer
+TOGGLE_LABEL_ICON = 1
 
 
 # ---------------------------------------------------------------------------------------------
@@ -33,9 +36,10 @@ TOGGLE_TEXT = 2           # tog 2: text only
 #   "bool": on/off (bool value input).
 # Preset identifiers of the first eight stay as they were, so saved projects keep their values.
 # ---------------------------------------------------------------------------------------------
+PARAMETER_UNITS = OscillatorPitch.UNITS
 PARAMETERS = [
     # kind, title, preset id, nitro port, default, tooltip, (min, max) for decimals
-    ("dec", "Semi", "SEMI", "semi", 0.0, "Coarse pitch, semitones", -24.0, 24.0),
+    OscillatorPitch.SEMITONES,
     ("dec", "Cutoff", "CUTOFF", "cutoff", 0.35, "Filter cutoff, 314-2394 Hz"),
     ("dec", "Resonance", "RESONANCE", "resonance", 0.5, "Filter resonance (linear, as the VR4 pot)"),
     ("dec", "Env", "ENV_MOD", "env_mod", 0.5, "Filter envelope depth (log taper, as the 303 pot)"),
@@ -65,8 +69,9 @@ PARAMETERS = [
     ("dec", "Key", "KEYTRACK", "keytrack", 0.0, "Filter keyboard tracking: how much the notes move the cutoff"),
     ("dec", "Noise", "NOISE", "noise_level", 0.0, "White noise into the filter, with the oscillator"),
     ("bool", "Filter", "FILTER_ON", "filter_on", True, "Filter on; off bypasses it (the oscillator goes straight through)"),
-    ("idx", "Ratio", "RATIO", "ratio", ["1:4", "1:2", "1:1", "2:1", "4:1"],
-     "Oscillator ratio: two octaves down to two up", 2),
+    OscillatorPitch.RATIO,
+    OscillatorPitch.DETUNE,
+    OscillatorPitch.STEREO_DETUNE,
 ]
 
 
@@ -115,12 +120,12 @@ def common_atom_fields(name, ident):
     }
 
 
-def decimal_atom(name, ident, default, minimum=0.0, maximum=1.0):
+def decimal_atom(name, ident, default, minimum=0.0, maximum=1.0, *, unit=0):
     value_type = obj(123, "decimal_value_type", {
         "min#292": v("Double", minimum), "max#293": v("Double", maximum),
         "default_value#891": v("Double", default), "domain#294": v("Byte", 0),
         "engine_domain#295": v("Byte", 0), "value_origin#3014": v("Byte", 0),
-        "pixel_step_size#1988": v("Double", -1.0), "unit#296": v("Byte", 0),
+        "pixel_step_size#1988": v("Double", -1.0), "unit#296": v("Byte", unit),
         "#297": v("Byte", 2), "parameter_smoothing#4433": v("Bool", True),
         "allow_automation_curves#4434": v("Bool", True),
     })
@@ -174,7 +179,8 @@ def make_atom(spec):
         return indexed_atom(name, ident, default, spec[6] if len(spec) > 6 else 0)
     if kind == "bool":
         return boolean_atom(name, ident, default)
-    return decimal_atom(name, ident, default, *spec[6:8])
+    unit = PARAMETER_UNITS.get(ident, (0, ""))[0]
+    return decimal_atom(name, ident, default, *spec[6:8], unit=unit)
 
 
 # ---- Nitro port descriptors -----------------------------------------------------------------
@@ -200,12 +206,12 @@ def note_event_port(name, index):
 
 # ---- nested device chains -------------------------------------------------------------------
 
-def chain_slot(name, ident, tooltip, connections, *, notes):
+def chain_slot(name, ident, tooltip, connections, *, notes, color=0):
     """A nested device chain, as Bitwig's own devices have: notes for Note FX, audio for FX."""
     return obj(587, "nested_device_chain_slot", {
         "settings#6194": settings(connections),
         "preset_identifier#836": v("String", ident), "name#835": v("String", name),
-        "tooltip_text#2315": v("String", tooltip), "chain_color#10863": v("Byte", 0),
+        "tooltip_text#2315": v("String", tooltip), "chain_color#10863": v("Byte", color),
         "subtrack_sends_count#1374": v("Byte", 0), "sends_access_mode#12052": v("Byte", 0),
         "suggest_audio_input_devices#2435": v("Bool", not notes),
         "suggest_audio_output_devices#5769": v("Bool", not notes),
@@ -271,10 +277,13 @@ def number_field(binding, tooltip, x, y, w, h=4, color=6, style=None):
 
 
 def icon_file(name):
-    """Bitwig finds panel icons by FILE NAME only: "adsr.svg" or "adsr" draw, "device/adsr.svg"
-    does not, and nothing reports it (Panel Lab 3, 2026-11-27). The editor keeps the folder for
-    its preview; it is dropped here."""
-    base = name.rsplit("/", 1)[-1]
+    """Bitwig finds panel icons by FILE NAME only, and only among resources/icons/device/:
+    "adsr.svg" or "adsr" draw, "device/adsr.svg" does not, nor icons outside device/
+    (onscreen_keyboard), and nothing reports it (Panel Labs 3 and 4, 2026-11-27). The editor keeps
+    the folder for its preview and only offers device/ icons; the folder is dropped here."""
+    base = name.removeprefix("device/")
+    if not base or "/" in base or "\\" in base or base in {".", "..", ".svg"}:
+        raise ValueError(f"layout.json: unsupported panel icon {name!r}; choose an icon from device/")
     return base if base.endswith(".svg") else base + ".svg"
 
 
@@ -291,13 +300,17 @@ def image(filename, x, y, w, h, color=None):
     return obj(1719, "image_panel_item", fields)
 
 
-def mapping_source(binding, x, y, w, h):
+def mapping_source(binding, x, y, w, h, color=None):
     """The modulation arrow: drag it onto any parameter in Bitwig to modulate it."""
-    return obj(1717, "mapping_source_panel_item", {
+    fields = {
         "layout_settings#6226": v("Object", grid_layout(x, y, w, h)),
         "is_visible#6309": v("Bool", True), "is_enabled#6310": v("Bool", True),
         "data_model#6220": binding,
-    })
+    }
+    if color is not None:
+        hex_color = PANEL_SWATCHES[color].removeprefix("#")
+        fields["help_id#10543"] = v("String", f"animatek-modsource-color-{hex_color}")
+    return obj(1717, "mapping_source_panel_item", fields)
 
 
 def modulation_atom(name, ident, connections):
@@ -321,7 +334,7 @@ def drawing_item(binding, x, y, w, h):
     })
 
 
-def button_group(binding, tooltip, x, y, w, h=4, style=BUTTONS_UNDERLINE):
+def button_group(binding, tooltip, x, y, w, h=4, style=BUTTONS_UNDERLINE, color=0):
     return obj(1712, "button_group_chooser_panel_item", {
         "layout_settings#6226": v("Object", grid_layout(x, y, w, h)),
         "is_visible#6309": v("Bool", True), "is_enabled#6310": v("Bool", True),
@@ -329,21 +342,24 @@ def button_group(binding, tooltip, x, y, w, h=4, style=BUTTONS_UNDERLINE):
         "help_location#10546": v("Byte", 0), "data_model#6220": binding,
         "attribute_id#11012": v("Int16", 457), "is_horizontal#6255": v("Bool", True),
         "break_count#6256": v("Byte", 0), "label_style#6257": v("Byte", 0),
-        "button_style#7548": v("Byte", style), "color#10143": v("Int16", 0),
+        "button_style#7548": v("Byte", style), "color#10143": v("Int16", color),
     })
 
 
-def toggle(binding, title, tooltip, x, y, w, h=5):
-    return obj(1702, "toggle_button_panel_item", {
+def toggle(binding, title, tooltip, x, y, w, h=5, *, style=TOGGLE_BORDERLESS, icon=None, color=999):
+    fields = {
         "layout_settings#6226": v("Object", grid_layout(x, y, w, h)),
         "is_visible#6309": v("Bool", True), "is_enabled#6310": v("Bool", True),
-        "data_model#6220": binding, "attribute_id#11012": v("Int16", 255),
+        "data_model#6220": binding,
         "title#6241": v("String", title), "tooltip_text#6867": v("String", tooltip),
-        "icon_name#6239": v("String", ""), "style#6240": v("Byte", TOGGLE_TEXT),
-        "label_style#6267": v("Byte", 0), "invert_value#6552": v("Bool", False),
-        "is_selected#6719": v("Bool", False), "color#7527": v("Int16", 999),
+        "icon_name#6239": v("String", icon_file(icon) if icon else ""), "style#6240": v("Byte", style),
+        "label_style#6267": v("Byte", TOGGLE_LABEL_ICON if icon else 0), "invert_value#6552": v("Bool", False),
+        "is_selected#6719": v("Bool", False), "color#7527": v("Int16", color),
         "font#7530": v("Byte", 0),
-    })
+    }
+    if not icon and style != TOGGLE_INSIDE_DISPLAY:
+        fields["attribute_id#11012"] = v("Int16", 255)
+    return obj(1702, "toggle_button_panel_item", fields)
 
 
 def chain_display(binding, x, y, w, h):
@@ -373,10 +389,33 @@ SECTION_BRIGHTNESS = 0
 # blue envelope, red output.
 OSC_COLOR, FILTER_COLOR, ENV_COLOR, OUT_COLOR = 1, 3, 4, 0
 
+# The editor's swatches for shaders. Native controls use Bitwig palette IDs.
+PANEL_SWATCHES = ("#E5484D", "#F59E0B", "#EAD34A", "#3EC49A", "#4C8DF6", "#9B6CF0", "#C9CED8", "#8A93A6")
+DRAWINGS = {
+    "oscillator": ("osc_display", "OSC_DRAWING", 1),
+    "envelope": ("env_display", "ENV_DRAWING", 3),
+}
 
-def main_panel(ref_of, note_fx_ref, fx_ref, drawing_ref, mod_ref=None):
+
+def drawing_key(item):
+    return item.get("source", "oscillator"), item.get("color")
+
+
+def drawing_shader(source, color):
+    stem, _, _ = DRAWINGS[source]
+    shader = Path(__file__).with_name(f"{stem}.sksl").read_text(encoding="utf-8")
+    if color is None:
+        return shader
+    hex_color = PANEL_SWATCHES[color]
+    rgb = ", ".join(f"{int(hex_color[i:i + 2], 16) / 255:.6f}" for i in (1, 3, 5))
+    original, separator, rest = shader.partition("\n")
+    if not original.startswith("const half3 curveColor = "):
+        raise ValueError(f"{stem}.sksl must declare curveColor on its first line")
+    return f"const half3 curveColor = half3({rgb});{separator}{rest}"
+
+
+def main_panel(layout, ref_of, note_fx_ref, fx_ref, drawing_refs, mod_ref=None):
     """The panel, from layout.json (edited with tools/panel_editor.py)."""
-    layout = json.loads((Path(__file__).parent / "layout.json").read_text(encoding="utf-8"))
     specs = {spec[2]: spec for spec in PARAMETERS}
     chains = {"NOTE_FX": note_fx_ref, "FX": fx_ref}
 
@@ -396,21 +435,24 @@ def main_panel(ref_of, note_fx_ref, fx_ref, drawing_ref, mod_ref=None):
         if kind == "field":
             return number_field(binding, tooltip, x, y, w, h or 4, color=color, style=it.get("style", FIELD_TEXT))
         if kind == "buttons":
-            return button_group(binding, tooltip, x, y, w, h or 4, style=it.get("style", BUTTONS_UNDERLINE))
+            return button_group(binding, tooltip, x, y, w, h or 4, style=it.get("style", BUTTONS_UNDERLINE),
+                                color=it.get("color", OUT_COLOR))
         if kind == "toggle":
-            t = toggle(binding, it.get("title", spec[1]), tooltip, x, y, w, h or 5)
-            t["fields"]["style#6240"] = v("Byte", it.get("style", TOGGLE_TEXT))
-            if it.get("icon"):
-                t["fields"]["icon_name#6239"] = v("String", icon_file(it["icon"]))
-            return t
+            icon = it.get("icon")
+            style = it.get("style", TOGGLE_BORDERLESS)
+            # Bitwig's checkbox style renders a checkmark even with an icon label.
+            if icon and style == 4:
+                style = TOGGLE_BORDERLESS
+            return toggle(binding, it.get("title", spec[1]), tooltip, x, y, w, h or 5,
+                          style=style, icon=icon, color=it.get("color", 999))
         if kind == "chain":
             return chain_display(chains[it["chain"]], x, y, w, h)
         if kind == "drawing":
-            return drawing_item(drawing_ref, x, y, w, h)
+            return drawing_item(drawing_refs[drawing_key(it)], x, y, w, h)
         if kind == "icon":
             return image(it["icon"], x, y, w or 3, h or 3, it.get("color"))
         if kind == "modsource":
-            return mapping_source(mod_ref, x, y, w or 4, h or 3)
+            return mapping_source(mod_ref, x, y, w or 4, h or 3, it.get("color"))
         raise ValueError(f"layout.json: unknown item type {kind!r}")
 
     sections = [section([build(it) for it in sec["items"]], sec["x"], sec["y"], sec["w"], sec["h"])
@@ -502,7 +544,9 @@ def metadata(project, revision):
 
 
 def document(project, binary, *, note_fx_output_port=1, lab=False):
-    shader = (Path(__file__).parent / "osc_display.sksl").read_text(encoding="utf-8")
+    layout = json.loads((Path(__file__).parent / "layout.json").read_text(encoding="utf-8"))
+    items = [item for sec in layout["sections"] for item in sec["items"]]
+    chain_colors = {item["chain"]: item["color"] for item in items if item["type"] == "chain" and "color" in item}
     bindings = []
 
     def ref(target, *, list_entry=False):
@@ -529,7 +573,7 @@ def document(project, binary, *, note_fx_output_port=1, lab=False):
 
     # Note FX: the incoming notes go through a nested note chain before the engine.
     note_fx = chain_slot("Note FX", "NOTE_FX", "Note effects before ATEK303",
-                         [wire(audio_proxy), wire(note_proxy)], notes=True)
+                         [wire(audio_proxy), wire(note_proxy)], notes=True, color=chain_colors.get("NOTE_FX", OUT_COLOR))
 
     inputs = [note_event_port("note_in", 0)]
     for index, (kind, _name, _ident, port, *_rest) in enumerate(PARAMETERS, 1):
@@ -542,26 +586,33 @@ def document(project, binary, *, note_fx_output_port=1, lab=False):
         "nitro_outputs#15757": v("ObjectList", owned(
             nitro_port("out", 0, 2, output=True), nitro_port("display", 1, 4, output=True),
             nitro_port("mod_out", 2, 1, output=True),
+            nitro_port("env_display", 3, 4, output=True),
         )),
         "code_storage#10421": v("ByteArray", [0, *binary]),
         "is_code_storage_binary_ast#14616": v("Bool", True),
         "use_code_path#11360": v("Bool", False), "code_path#11357": v("String", ""),
     })
     # The envelope + accent modulation source, only when the panel shows its arrow.
-    layout = json.loads((Path(__file__).parent / "layout.json").read_text(encoding="utf-8"))
-    wants_mod = lab or any(it["type"] == "modsource" for sec in layout["sections"] for it in sec["items"])
+    wants_mod = lab or any(it["type"] == "modsource" for it in items)
     mod = modulation_atom("Env + Accent", "ENV_MOD_OUT", [wire(dsp, 2)]) if wants_mod else None
 
     # FX: an audio chain after the engine, as in Polymer.
-    fx = chain_slot("FX", "FX", "Audio effects after ATEK303", [wire(dsp, 0), wire(note_proxy)], notes=False)
+    fx = chain_slot("FX", "FX", "Audio effects after ATEK303", [wire(dsp, 0), wire(note_proxy)], notes=False,
+                    color=chain_colors.get("FX", OUT_COLOR))
 
-    # The oscillator drawing: an SkSL shader fed by the core's four-lane display output.
-    drawing = obj(5512, "", {
-        "settings#6194": settings([wire(dsp, 1), *(connection() for _ in range(8))]),
-        "channel_count#607": v("Byte", 0), "name#374": v("String", ""),
-        "prevent_parent_from_sleeping#11002": v("Bool", False),
-        "preset_identifier#701": v("String", "OSC_DRAWING"), "#16316": v("WideString", shader),
-    })
+    # Each panel drawing gets its own four-lane output from the Nitro core.
+    drawing_keys = dict.fromkeys(drawing_key(it) for it in items if it["type"] == "drawing" and not lab)
+    drawings = {}
+    for source, color in drawing_keys:
+        _, ident, port = DRAWINGS[source]
+        if color is not None:
+            ident = f"{ident}_{color}"
+        drawings[source, color] = obj(5512, "", {
+            "settings#6194": settings([wire(dsp, port), *(connection() for _ in range(8))]),
+            "channel_count#607": v("Byte", 0), "name#374": v("String", ""),
+            "prevent_parent_from_sleeping#11002": v("Bool", False),
+            "preset_identifier#701": v("String", ident), "#16316": v("WideString", drawing_shader(source, color)),
+        })
 
     output_proxy = proxy(output=True)
     output_proxy["fields"]["settings#6194"] = settings([wire(fx, 0)])
@@ -569,13 +620,15 @@ def document(project, binary, *, note_fx_output_port=1, lab=False):
     for spec, atom in zip(PARAMETERS, atoms):
         ref_of[spec[2]] = ref(atom)
     mod_ref = ref(mod) if mod else None
-    panel = lab_panel(ref_of, mod_ref) if lab else main_panel(ref_of, ref(note_fx), ref(fx), ref(drawing), mod_ref)
+    drawing_refs = {key: ref(drawing) for key, drawing in drawings.items()} if not lab else {}
+    panel = lab_panel(ref_of, mod_ref) if lab else main_panel(layout, ref_of, ref(note_fx), ref(fx), drawing_refs, mod_ref)
 
     identity = project["identity"]
     tags = project["presentation"]["tags"]
     body = obj(151, "device_contents", {
         "proxy_in_ports#177": v("ObjectList", owned(audio_proxy, note_proxy)),
-        "child_components#173": v("ObjectList", owned(audio_source, *atoms, note_fx, dsp, drawing, *([mod] if mod else []), fx)),
+        "child_components#173": v("ObjectList", owned(audio_source, *atoms, note_fx, dsp, *drawings.values(),
+                                                     *([mod] if mod else []), fx)),
         "panels#6213": v("ObjectList", owned(panel)),
         "proxy_out_ports#178": v("ObjectList", owned(output_proxy)),
         "device_UUID#385": v("Uuid", identity["uuid"]), "device_name#386": v("String", project["name"]),

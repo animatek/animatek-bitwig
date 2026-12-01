@@ -1,3 +1,46 @@
+struct CircuitChannel
+{
+    f64 slave = 0.0;
+    f64 sub_phase = 0.0;
+    // ATEK oscillator (4x)
+    f64 phase = 0.0;
+    f64 lp_saw = 0.0;
+    f64 lp_sq = 0.0;
+    f64 hp_saw_x = 0.0;
+    f64 hp_saw_y = 0.0;
+    f64 hp_sq_x = 0.0;
+    f64 hp_sq_y = 0.0;
+
+    // ATEK filter (4x)
+    f64 y1 = 0.0;
+    f64 y2 = 0.0;
+    f64 y3 = 0.0;
+    f64 y4 = 0.0;
+    f64 fb_prev = 0.0;
+    f64 fb_hp = 0.0;
+    // one-pole highpass before the filter (4x)
+    f64 hp1_x1 = 0.0;
+    f64 hp1_y1 = 0.0;
+    // anti-alias lowpass before decimation (4x): two biquads
+    f64 aa1_x1 = 0.0;
+    f64 aa1_x2 = 0.0;
+    f64 aa1_y1 = 0.0;
+    f64 aa1_y2 = 0.0;
+    f64 aa2_x1 = 0.0;
+    f64 aa2_x2 = 0.0;
+    f64 aa2_y1 = 0.0;
+    f64 aa2_y2 = 0.0;
+    // after decimation (1x)
+    f64 ap_x1 = 0.0;
+    f64 ap_y1 = 0.0;
+    f64 hp2_x1 = 0.0;
+    f64 hp2_y1 = 0.0;
+    f64 n_x1 = 0.0;
+    f64 n_x2 = 0.0;
+    f64 n_y1 = 0.0;
+    f64 n_y2 = 0.0;
+}
+
 component atek303_v2
 {
     // ATEK303 for Bitwig: the "Circuit (ATEK)" sound model of the ATEK303 VCV module, on the
@@ -79,16 +122,17 @@ component atek303_v2
     audio_inport f32 noise_level = 0.0;    // white noise into the filter, with the oscillator
     value_inport bool filter_on;           // off: the filter is bypassed (the oscillator goes straight through)
     value_inport i32 ratio;                // oscillator ratio 1:4 1:2 1:1 2:1 4:1 (index 2 = 1:1)
+    audio_inport f32 detune_hz = 0.0;      // signed frequency offset, after the pitch ratio
+    value_inport bool stereo_detune;      // invert the frequency offset on the right channel
 
     audio_outport out;
     audio_outport f32<4> display;          // wave, shape, fold, sync ratio: for the panel drawing
     audio_outport f32 mod_out;             // modulation source: filter envelope plus accent, 0-1
+    audio_outport f32<4> env_display;      // normal and accented time constants (s), accent depth, RC2 time (s)
 
-    f64 slave = 0.0;
     f64 noise_seed = 12345.0;
 
     f64 vel_now = 0.8;
-    f64 sub_phase = 0.0;
 
     // ---- engine state ----
     i32 idle = 1;
@@ -111,43 +155,10 @@ component atek303_v2
     f64 drift_pitch = 0.0;
     f64 drift_cut = 0.0;
 
-    // ATEK oscillator (4x)
-    f64 phase = 0.0;
-    f64 lp_saw = 0.0;
-    f64 lp_sq = 0.0;
-    f64 hp_saw_x = 0.0;
-    f64 hp_saw_y = 0.0;
-    f64 hp_sq_x = 0.0;
-    f64 hp_sq_y = 0.0;
+    CircuitChannel[2] channels;
+    bool was_stereo = false;
 
-    // ATEK filter (4x)
-    f64 y1 = 0.0;
-    f64 y2 = 0.0;
-    f64 y3 = 0.0;
-    f64 y4 = 0.0;
-    f64 fb_prev = 0.0;
-    f64 fb_hp = 0.0;
-    // one-pole highpass before the filter (4x)
-    f64 hp1_x1 = 0.0;
-    f64 hp1_y1 = 0.0;
-    // anti-alias lowpass before decimation (4x): two biquads
-    f64 aa1_x1 = 0.0;
-    f64 aa1_x2 = 0.0;
-    f64 aa1_y1 = 0.0;
-    f64 aa1_y2 = 0.0;
-    f64 aa2_x1 = 0.0;
-    f64 aa2_x2 = 0.0;
-    f64 aa2_y1 = 0.0;
-    f64 aa2_y2 = 0.0;
-    // after decimation (1x)
-    f64 ap_x1 = 0.0;
-    f64 ap_y1 = 0.0;
-    f64 hp2_x1 = 0.0;
-    f64 hp2_y1 = 0.0;
-    f64 n_x1 = 0.0;
-    f64 n_x2 = 0.0;
-    f64 n_y1 = 0.0;
-    f64 n_y2 = 0.0;
+    // Shared amplitude envelope de-clicker.
     f64 dc_x1 = 0.0;
     f64 dc_x2 = 0.0;
     f64 dc_y1 = 0.0;
@@ -237,19 +248,9 @@ component atek303_v2
 
     void reset_voice()
     {
-        phase = 0.0;
-        slave = 0.0;
-        sub_phase = 0.0;
-        lp_saw = 0.0; lp_sq = 0.0;
-        hp_saw_x = 0.0; hp_saw_y = 0.0; hp_sq_x = 0.0; hp_sq_y = 0.0;
-        y1 = 0.0; y2 = 0.0; y3 = 0.0; y4 = 0.0;
-        fb_prev = 0.0; fb_hp = 0.0;
-        hp1_x1 = 0.0; hp1_y1 = 0.0;
-        aa1_x1 = 0.0; aa1_x2 = 0.0; aa1_y1 = 0.0; aa1_y2 = 0.0;
-        aa2_x1 = 0.0; aa2_x2 = 0.0; aa2_y1 = 0.0; aa2_y2 = 0.0;
-        ap_x1 = 0.0; ap_y1 = 0.0;
-        hp2_x1 = 0.0; hp2_y1 = 0.0;
-        n_x1 = 0.0; n_x2 = 0.0; n_y1 = 0.0; n_y2 = 0.0;
+        CircuitChannel clean;
+        channels[0] = clean;
+        channels[1] = clean;
         dc_x1 = 0.0; dc_x2 = 0.0; dc_y1 = 0.0; dc_y2 = 0.0;
     }
 
@@ -356,9 +357,12 @@ component atek303_v2
                 if (k_retrig)
                 {
                     // Phase control: every new (non-slid) note starts the VCO at this phase.
-                    phase = k_phase;
-                    slave = k_phase;
-                    sub_phase = k_phase * sub_div;
+                    for (i32 ch = 0; ch < 2; ++ch)
+                    {
+                        channels[ch].phase = k_phase;
+                        channels[ch].slave = k_phase;
+                        channels[ch].sub_phase = k_phase * sub_div;
+                    }
                 }
                 slew = log(tune_hz) + (key_now + octave_shift - 69.0) / 12.0 * 0.6931471805599453;
                 f64 c_main = exp(-1.0 / (0.001 * main_tau * fs));
@@ -382,10 +386,16 @@ component atek303_v2
         f64 c_slide = exp(-1.0 / (fs * 0.001 * slide_ms));
         slew = target + c_slide * (slew - target);
         f64 freq = exp(slew);
+        f64 offset_hz = fmin(100.0, fmax(-100.0, (detune_hz).f64));
+        bool stereo = stereo_detune;
+        if (stereo && !was_stereo)
+            channels[1] = channels[0];
+        was_stereo = stereo;
 
         // ---- filter envelope and accent sweep ----
         main_env = main_env * exp(-1.0 / (0.001 * main_tau * fs));
-        f64 c_rc2 = exp(-1.0 / (fs * 0.001 * 15.0));
+        f64 accent_tau = 15.0;
+        f64 c_rc2 = exp(-1.0 / (fs * 0.001 * accent_tau));
         f64 rc2_in = 0.0;
         if (accent_gain > 0.0)
             rc2_in = main_env;
@@ -491,120 +501,6 @@ component atek303_v2
         f64 aa2_b1 = (1.0 - cs_aa) * s2;
         f64 aa2_b0 = 0.5 * aa2_b1;
 
-        f64 dt = fmax(0.0, fmin(0.45, freq / fs4));
-        f64 sdt = fmin(0.45, dt * sync_ratio);
-        f64 sig = 0.0;
-        for (i32 i = 0; i < 4; ++i)
-        {
-            // ATEK oscillator: capacitor ramp and comparator square, polyBLEP edges,
-            // rounded reset corner / finite slew, and AC-coupling droop.
-            // Master ramp (the VCO) and the synced slave that draws the wave: the slave runs at
-            // `sync_ratio` times the pitch and restarts every time the master ramp resets.
-            phase = phase + dt;
-            slave = slave + sdt;
-            if (phase >= 1.0)
-            {
-                phase = phase - 1.0;
-                slave = phase * sync_ratio;
-            }
-            if (slave >= 1.0)
-                slave = slave - floor(slave);
-            f64 saw = (2.0 * slave - 1.0) - poly_blep(slave, sdt);
-            f64 sqv = -1.0;
-            if (slave < pulse_width)
-                sqv = 1.0;
-            sqv = sqv + poly_blep(slave, sdt);
-            f64 t_fall = slave + (1.0 - pulse_width);
-            if (t_fall >= 1.0)
-                t_fall = t_fall - 1.0;
-            sqv = sqv - poly_blep(t_fall, sdt);
-            // Triangle with skew: the peak moves from the start (ramp down) to the end (ramp up).
-            f64 tri = 1.0 - 2.0 * (slave - skew) / (1.0 - skew);
-            if (slave < skew)
-                tri = -1.0 + 2.0 * slave / skew;
-            lp_saw = lp_saw + a_lp_saw * (saw - lp_saw);
-            lp_sq = lp_sq + a_lp_sq * (sqv - lp_sq);
-            hp_saw_y = a_hp_saw * (hp_saw_y + lp_saw - hp_saw_x);
-            hp_saw_x = lp_saw;
-            hp_sq_y = a_hp_sq * (hp_sq_y + lp_sq - hp_sq_x);
-            hp_sq_x = lp_sq;
-            // Sub-oscillator: one or two octaves down, locked to the VCO ramp.
-            sub_phase = sub_phase + dt * sub_div;
-            if (sub_phase >= 1.0)
-                sub_phase = sub_phase - 1.0;
-            f64 sub = 0.0;
-            if (k_sub > 0.0)
-            {
-                if (k_sub_shape == 1)
-                {
-                    f64 sdt = dt * sub_div;
-                    sub = -1.0;
-                    if (sub_phase < 0.5)
-                        sub = 1.0;
-                    sub = sub + poly_blep(sub_phase, sdt);
-                    f64 sf = sub_phase + 0.5;
-                    if (sf >= 1.0)
-                        sf = sf - 1.0;
-                    sub = sub - poly_blep(sf, sdt);
-                }
-                else
-                    sub = sin(2.0 * pi * sub_phase);
-            }
-            f64 wave = hp_saw_y;
-            if (k_wave_type == 1)
-                wave = hp_sq_y;
-            if (k_wave_type == 2)
-                wave = tri;
-            if (k_fold > 0.0)
-                wave = fold_f(wave * (1.0 + 4.0 * k_fold));
-            // White noise (Park-Miller minimal standard generator, exact in f64).
-            f64 noise = 0.0;
-            if (k_noise > 0.0)
-            {
-                noise_seed = noise_seed * 16807.0;
-                noise_seed = noise_seed - floor(noise_seed / 2147483647.0) * 2147483647.0;
-                noise = 2.0 * noise_seed / 2147483647.0 - 1.0;
-            }
-            f64 osc = 0.484 * (wave + k_sub * sub + k_noise * noise);
-            f64 x = -osc;
-
-            // Pre-filter highpass, 44.5 Hz.
-            f64 hp = 0.5 * (1.0 + x_hp1) * (x - hp1_x1) + x_hp1 * hp1_y1;
-            hp1_x1 = x;
-            hp1_y1 = hp;
-
-            // ATEK diode ladder: a diode in every cell, first cell 33/18 faster, drive x2,
-            // feedback through a 150 Hz highpass.
-            f64 fb = fk * diode(y4);
-            fb_hp = x_fb * (fb_hp + fb - fb_prev);
-            fb_prev = fb;
-            f64 xin = 2.0 * hp - fb_hp;
-            y1 = y1 + 1.8333333333333333 * fb0 * diode(xin - y1 + y2);
-            y2 = y2 + fb0 * diode(y1 - 2.0 * y2 + y3);
-            y3 = y3 + fb0 * diode(y2 - 2.0 * y3 + y4);
-            y4 = y4 + fb0 * diode(y3 - 2.0 * y4);
-            f64 filtered = 2.0 * g_comp * y4;
-            if (!k_filter_on)
-                filtered = hp;
-
-            // Anti-alias lowpass.
-            f64 a = aa1_b0 * filtered + aa1_b1 * aa1_x1 + aa1_b0 * aa1_x2 + aa1_a1 * aa1_y1 + aa1_a2 * aa1_y2;
-            aa1_x2 = aa1_x1; aa1_x1 = filtered;
-            aa1_y2 = aa1_y1; aa1_y1 = a;
-            f64 b = aa2_b0 * a + aa2_b1 * aa2_x1 + aa2_b0 * aa2_x2 + aa2_a1 * aa2_y1 + aa2_a2 * aa2_y2;
-            aa2_x2 = aa2_x1; aa2_x1 = a;
-            aa2_y2 = aa2_y1; aa2_y1 = b;
-            sig = b;
-        }
-
-        // Allpass 14 Hz, highpass 24 Hz.
-        f64 ap = x_ap * sig + ap_x1 - x_ap * ap_y1;
-        ap_x1 = sig;
-        ap_y1 = ap;
-        f64 hp2 = 0.5 * (1.0 + x_hp2) * (ap - hp2_x1) + x_hp2 * hp2_y1;
-        hp2_x1 = ap;
-        hp2_y1 = hp2;
-
         // Band-reject at 7.5 Hz, 4.7 octaves wide.
         f64 nw = 2.0 * pi * 7.5164 / fs;
         f64 nsn = sin(nw);
@@ -615,23 +511,157 @@ component atek303_v2
         f64 n_a2 = (nal - 1.0) * nsc;
         f64 n_b0 = nsc;
         f64 n_b1 = -2.0 * ncs * nsc;
-        f64 notch = n_b0 * hp2 + n_b1 * n_x1 + n_b0 * n_x2 + n_a1 * n_y1 + n_a2 * n_y2;
-        n_x2 = n_x1; n_x1 = hp2;
-        n_y2 = n_y1; n_y1 = notch;
 
-        // OTA BA662A headroom (soft), the VCA, engine level -6 dB.
-        f64 ota = 0.6 * tanh_f(notch / 0.6);
-        f64 core = ota * amp * 0.5011872336272722;
+        // Both paths share the note state, envelope, coefficients and noise sequence.
+        f64 noise_start = noise_seed;
+        f64[2] samples;
+        i32 channel_count = 1;
+        if (stereo)
+            channel_count = 2;
+        for (i32 ch = 0; ch < channel_count; ++ch)
+        {
+            f64 channel_offset = offset_hz;
+            if (ch == 1)
+            {
+                channel_offset = -offset_hz;
+                noise_seed = noise_start;
+            }
+            f64 dt = fmax(0.0, fmin(0.45, (freq + channel_offset) / fs4));
+            f64 sdt = fmin(0.45, dt * sync_ratio);
+            f64 sig = 0.0;
+            for (i32 i = 0; i < 4; ++i)
+            {
+                // ATEK oscillator: capacitor ramp and comparator square, polyBLEP edges,
+                // rounded reset corner / finite slew, and AC-coupling droop.
+                // Master ramp (the VCO) and the synced slave that draws the wave: the slave runs at
+                // `sync_ratio` times the pitch and restarts every time the master ramp resets.
+                channels[ch].phase = channels[ch].phase + dt;
+                channels[ch].slave = channels[ch].slave + sdt;
+                if (channels[ch].phase >= 1.0)
+                {
+                    channels[ch].phase = channels[ch].phase - 1.0;
+                    channels[ch].slave = channels[ch].phase * sync_ratio;
+                }
+                if (channels[ch].slave >= 1.0)
+                    channels[ch].slave = channels[ch].slave - floor(channels[ch].slave);
+                f64 saw = (2.0 * channels[ch].slave - 1.0) - poly_blep(channels[ch].slave, sdt);
+                f64 sqv = -1.0;
+                if (channels[ch].slave < pulse_width)
+                    sqv = 1.0;
+                sqv = sqv + poly_blep(channels[ch].slave, sdt);
+                f64 t_fall = channels[ch].slave + (1.0 - pulse_width);
+                if (t_fall >= 1.0)
+                    t_fall = t_fall - 1.0;
+                sqv = sqv - poly_blep(t_fall, sdt);
+                // Triangle with skew: the peak moves from the start (ramp down) to the end (ramp up).
+                f64 tri = 1.0 - 2.0 * (channels[ch].slave - skew) / (1.0 - skew);
+                if (channels[ch].slave < skew)
+                    tri = -1.0 + 2.0 * channels[ch].slave / skew;
+                channels[ch].lp_saw = channels[ch].lp_saw + a_lp_saw * (saw - channels[ch].lp_saw);
+                channels[ch].lp_sq = channels[ch].lp_sq + a_lp_sq * (sqv - channels[ch].lp_sq);
+                channels[ch].hp_saw_y = a_hp_saw * (channels[ch].hp_saw_y + channels[ch].lp_saw - channels[ch].hp_saw_x);
+                channels[ch].hp_saw_x = channels[ch].lp_saw;
+                channels[ch].hp_sq_y = a_hp_sq * (channels[ch].hp_sq_y + channels[ch].lp_sq - channels[ch].hp_sq_x);
+                channels[ch].hp_sq_x = channels[ch].lp_sq;
+                // Sub-oscillator: one or two octaves down, locked to the VCO ramp.
+                channels[ch].sub_phase = channels[ch].sub_phase + dt * sub_div;
+                if (channels[ch].sub_phase >= 1.0)
+                    channels[ch].sub_phase = channels[ch].sub_phase - 1.0;
+                f64 sub = 0.0;
+                if (k_sub > 0.0)
+                {
+                    if (k_sub_shape == 1)
+                    {
+                        f64 sdt = dt * sub_div;
+                        sub = -1.0;
+                        if (channels[ch].sub_phase < 0.5)
+                            sub = 1.0;
+                        sub = sub + poly_blep(channels[ch].sub_phase, sdt);
+                        f64 sf = channels[ch].sub_phase + 0.5;
+                        if (sf >= 1.0)
+                            sf = sf - 1.0;
+                        sub = sub - poly_blep(sf, sdt);
+                    }
+                    else
+                        sub = sin(2.0 * pi * channels[ch].sub_phase);
+                }
+                f64 wave = channels[ch].hp_saw_y;
+                if (k_wave_type == 1)
+                    wave = channels[ch].hp_sq_y;
+                if (k_wave_type == 2)
+                    wave = tri;
+                if (k_fold > 0.0)
+                    wave = fold_f(wave * (1.0 + 4.0 * k_fold));
+                // White noise (Park-Miller minimal standard generator, exact in f64).
+                f64 noise = 0.0;
+                if (k_noise > 0.0)
+                {
+                    noise_seed = noise_seed * 16807.0;
+                    noise_seed = noise_seed - floor(noise_seed / 2147483647.0) * 2147483647.0;
+                    noise = 2.0 * noise_seed / 2147483647.0 - 1.0;
+                }
+                f64 osc = 0.484 * (wave + k_sub * sub + k_noise * noise);
+                f64 x = -osc;
 
-        // Output stage saturation (strong), on the 5 V scale of the VCV module.
-        f64 volts = 5.0 * core;
-        volts = 4.5 * tanh_f(volts / 4.5);
+                // Pre-filter highpass, 44.5 Hz.
+                f64 hp = 0.5 * (1.0 + x_hp1) * (x - channels[ch].hp1_x1) + x_hp1 * channels[ch].hp1_y1;
+                channels[ch].hp1_x1 = x;
+                channels[ch].hp1_y1 = hp;
+
+                // ATEK diode ladder: a diode in every cell, first cell 33/18 faster, drive x2,
+                // feedback through a 150 Hz highpass.
+                f64 fb = fk * diode(channels[ch].y4);
+                channels[ch].fb_hp = x_fb * (channels[ch].fb_hp + fb - channels[ch].fb_prev);
+                channels[ch].fb_prev = fb;
+                f64 xin = 2.0 * hp - channels[ch].fb_hp;
+                channels[ch].y1 = channels[ch].y1 + 1.8333333333333333 * fb0 * diode(xin - channels[ch].y1 + channels[ch].y2);
+                channels[ch].y2 = channels[ch].y2 + fb0 * diode(channels[ch].y1 - 2.0 * channels[ch].y2 + channels[ch].y3);
+                channels[ch].y3 = channels[ch].y3 + fb0 * diode(channels[ch].y2 - 2.0 * channels[ch].y3 + channels[ch].y4);
+                channels[ch].y4 = channels[ch].y4 + fb0 * diode(channels[ch].y3 - 2.0 * channels[ch].y4);
+                f64 filtered = 2.0 * g_comp * channels[ch].y4;
+                if (!k_filter_on)
+                    filtered = hp;
+
+                // Anti-alias lowpass.
+                f64 a = aa1_b0 * filtered + aa1_b1 * channels[ch].aa1_x1 + aa1_b0 * channels[ch].aa1_x2 + aa1_a1 * channels[ch].aa1_y1 + aa1_a2 * channels[ch].aa1_y2;
+                channels[ch].aa1_x2 = channels[ch].aa1_x1; channels[ch].aa1_x1 = filtered;
+                channels[ch].aa1_y2 = channels[ch].aa1_y1; channels[ch].aa1_y1 = a;
+                f64 b = aa2_b0 * a + aa2_b1 * channels[ch].aa2_x1 + aa2_b0 * channels[ch].aa2_x2 + aa2_a1 * channels[ch].aa2_y1 + aa2_a2 * channels[ch].aa2_y2;
+                channels[ch].aa2_x2 = channels[ch].aa2_x1; channels[ch].aa2_x1 = a;
+                channels[ch].aa2_y2 = channels[ch].aa2_y1; channels[ch].aa2_y1 = b;
+                sig = b;
+            }
+
+            // Allpass 14 Hz, highpass 24 Hz.
+            f64 ap = x_ap * sig + channels[ch].ap_x1 - x_ap * channels[ch].ap_y1;
+            channels[ch].ap_x1 = sig;
+            channels[ch].ap_y1 = ap;
+            f64 hp2 = 0.5 * (1.0 + x_hp2) * (ap - channels[ch].hp2_x1) + x_hp2 * channels[ch].hp2_y1;
+            channels[ch].hp2_x1 = ap;
+            channels[ch].hp2_y1 = hp2;
+
+            f64 notch = n_b0 * hp2 + n_b1 * channels[ch].n_x1 + n_b0 * channels[ch].n_x2 + n_a1 * channels[ch].n_y1 + n_a2 * channels[ch].n_y2;
+            channels[ch].n_x2 = channels[ch].n_x1; channels[ch].n_x1 = hp2;
+            channels[ch].n_y2 = channels[ch].n_y1; channels[ch].n_y1 = notch;
+
+            // OTA BA662A headroom (soft), the VCA, engine level -6 dB.
+            f64 ota = 0.6 * tanh_f(notch / 0.6);
+            f64 core = ota * amp * 0.5011872336272722;
+
+            // Output stage saturation (strong), on the 5 V scale of the VCV module.
+            f64 volts = 5.0 * core;
+            volts = 4.5 * tanh_f(volts / 4.5);
+            samples[ch] = 0.2 * volts;
+        }
+
+        if (!stereo)
+            samples[1] = samples[0];
         f64 vel_gain = 1.0 - k_vel + k_vel * vel_now;
-        f64 result = 0.2 * volts * 2.0 * k_volume * vel_gain;
+        f64 level = 2.0 * k_volume * vel_gain;
         // Equal-power pan.
         f64 pan_angle = 0.5 * pi * k_pan;
-        f64 left = result * cos(pan_angle) * 1.4142135623730951;
-        f64 right = result * sin(pan_angle) * 1.4142135623730951;
+        f64 left = samples[0] * level * cos(pan_angle) * 1.4142135623730951;
+        f64 right = samples[1] * level * sin(pan_angle) * 1.4142135623730951;
         f32<> o = 0.0;
         o[0] = (left).f32;
         o[1] = (right).f32;
@@ -640,6 +670,8 @@ component atek303_v2
         // Panel drawing: which wave, its shape, the fold and the sync ratio.
         f32<4> d = <(k_wave_type).f32, (k_shape).f32, (k_fold).f32, (sync_ratio).f32>;
         display = d;
+        f32<4> envelope = <(0.001 * decay_ms).f32, (0.001 * tau_min).f32, (accent_knob).f32, (0.001 * accent_tau).f32>;
+        env_display = envelope;
 
         // Modulation source for Bitwig: the filter envelope plus the accent sweep, 0-1.
         f64 mod_value = fmin(1.0, fmax(0.0, main_env + accent_gain * rc2));

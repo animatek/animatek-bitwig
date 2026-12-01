@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BLUEPRINT = REPO / "terceros/bitwig-devices-blueprint"
-sys.path[:0] = [str(BLUEPRINT), str(BLUEPRINT / "scripts"), str(HERE)]
+sys.path[:0] = [str(BLUEPRINT), str(BLUEPRINT / "scripts"), str(HERE), str(HERE.parent)]
 
 import compiler_profiles  # noqa: E402
 import project_contracts  # noqa: E402

@@ -1,0 +1,27 @@
+const half3 curveColor = half3(.173, .498, 1.);
+// ATEK303 filter envelopes for one normal note and one isolated accented note.
+// audioLow contains normal tau, accented tau, accent depth and RC2 tau.
+uniform float4 audioLow;
+
+float2 envelopeAt(float t, float4 settings) {
+    float normal = exp(-t / settings.x);
+    float accented = exp(-t / settings.y);
+    float sweep = (accented - exp(-t / settings.w)) / (1. - settings.w / settings.y);
+    return float2(normal, accented + settings.z * sweep);
+}
+
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / iResolution.xy;
+    if (uv.x < .06 || uv.x > .94) return half4(0.);
+    // Use the default settings until Nitro has sent its first display block.
+    float4 settings = audioLow.x > 0. ? audioLow : float4(.23856, .0868589, .5, .015);
+    float t = (uv.x - .06) / .88;
+    float2 y = .85 - .49 * envelopeAt(t, settings);
+    float2 adjacent = .85 - .49 * envelopeAt(t + 1. / (.88 * iResolution.x), settings);
+    float2 distance = max(max(min(y, adjacent) - uv.y, uv.y - max(y, adjacent)), float2(0.));
+    float2 line = 1. - smoothstep(float2(.35), float2(1.4), distance * iResolution.y);
+    half blue = half(line.x);
+    half amber = half(.78 * line.y);
+    return half4(curveColor * blue * (1. - amber) + half3(.992, .604, 0.) * amber,
+                 blue * (1. - amber) + amber);
+}

@@ -1,3 +1,4 @@
+const half3 curveColor = half3(.992, .604, 0.);
 // ATEK303 oscillator display: one cycle of the current wave, as Polymer draws its oscillator.
 // Input lanes (from the Nitro core's display output): wave (0 saw, 1 square, 2 triangle),
 // shape (pulse width or skew, 0-1), fold (0-1), sync ratio (1-8).
@@ -38,7 +39,5 @@ half4 main(float2 fragCoord) {
     float d = uv.y < lo ? lo - uv.y : (uv.y > hi ? uv.y - hi : 0.);
     float t = 1.6 / iResolution.y;
     float line = 1. - smoothstep(.5 * t, 1.5 * t, d);
-    // Animatek amber, over a transparent background.
-    half3 amber = half3(.992, .604, 0.);
-    return half4(amber * half(line), half(line));
+    return half4(curveColor * half(line), half(line));
 }
