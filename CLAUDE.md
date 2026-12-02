@@ -91,6 +91,8 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   lo recompila para la 6.1.7 de Linux y lo instala en Patchbay (rehacer tras cada actualizacion del
   launcher). MCP de usuario `bitwig-agent-bridge`, endpoint en `~/.config/bml/mods/agent-bridge/endpoint.json`.
   Sirve para probar devices sin tocar Bitwig: parametros, pistas, clips, render offline y transporte.
+  **No cerrar Bitwig con `kill`/SIGTERM para recargar devices:** lo toma como un cuelgue y al arrancar
+  abre «Recuperar proyectos» y reabre cada proyecto en otra pestaña (2026-12-02: siete «New 1»).
 - **Panel y cadenas (probado en Bitwig, 2026-11-27):** secciones = `grid_panel_item` anidado con
   `border_style 1` y coordenadas relativas; `brightness 3` sale negro, `0` da fondo de device.
   Cadena anidada = `nested_device_chain_slot` (587) con entradas [audio, notas]; su salida 0 es

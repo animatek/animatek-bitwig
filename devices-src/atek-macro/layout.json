@@ -21,6 +21,14 @@
           "color": 1
         },
         {
+          "type": "drawing",
+          "source": "engine_icon",
+          "x": 12,
+          "y": 0,
+          "w": 5,
+          "h": 5
+        },
+        {
           "type": "knob",
           "param": "HARMONICS",
           "x": 1,

@@ -95,6 +95,7 @@ def document(project, binary):
         "nitro_inputs#15756": v("ObjectList", shell.owned(*inputs)),
         "nitro_outputs#15757": v("ObjectList", shell.owned(
             shell.nitro_port("out", 0, 2, output=True), shell.nitro_port("mod_out", 1, 1, output=True),
+            shell.nitro_port("icon_out", 2, 4, output=True),
         )),
         "code_storage#10421": v("ByteArray", [0, *binary]),
         "is_code_storage_binary_ast#14616": v("Bool", True),
@@ -104,6 +105,14 @@ def document(project, binary):
     mod = shell.modulation_atom("LPG", "LPG_OUT", [wire(dsp, 1)]) if wants_mod else None
     fx = shell.chain_slot("FX", "FX", "Audio effects after the engine", [wire(dsp, 0), wire(note_proxy)],
                           notes=False, color=chain_colors.get("FX", OUT_COLOR))
+    # The engine icon next to the selector: a SkSL drawing fed with the engine index.
+    icon_display = obj(5512, "", {
+        "settings#6194": shell.settings([wire(dsp, 2), *(connection() for _ in range(8))]),
+        "channel_count#607": v("Byte", 0), "name#374": v("String", ""),
+        "prevent_parent_from_sleeping#11002": v("Bool", False),
+        "preset_identifier#701": v("String", "ENGINE_ICON"),
+        "#16316": v("WideString", (Path(__file__).parent / "engine_icon.sksl").read_text(encoding="utf-8")),
+    })
     output_proxy = shell.proxy(output=True)
     output_proxy["fields"]["settings#6194"] = shell.settings([wire(fx, 0)])
 
@@ -111,13 +120,13 @@ def document(project, binary):
     mod_ref = ref(mod) if mod else None
     # The shell's panel builder reads its tooltips and titles from its module-level PARAMETERS.
     shell.PARAMETERS = PARAMETERS
-    panel = shell.main_panel(layout, ref_of, ref(note_fx), ref(fx), {}, mod_ref)
+    panel = shell.main_panel(layout, ref_of, ref(note_fx), ref(fx), {("engine_icon", None): ref(icon_display)}, mod_ref)
 
     identity = project["identity"]
     tags = project["presentation"]["tags"]
     body = obj(151, "device_contents", {
         "proxy_in_ports#177": v("ObjectList", shell.owned(audio_proxy, note_proxy)),
-        "child_components#173": v("ObjectList", shell.owned(audio_source, *atoms, note_fx, dsp,
+        "child_components#173": v("ObjectList", shell.owned(audio_source, *atoms, note_fx, dsp, icon_display,
                                                            *([mod] if mod else []), fx)),
         "panels#6213": v("ObjectList", shell.owned(panel)),
         "proxy_out_ports#178": v("ObjectList", shell.owned(output_proxy)),

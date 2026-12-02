@@ -247,6 +247,7 @@ component atek_macro
 
     audio_outport out;
     audio_outport f32 mod_out;             // the low-pass gate's level, 0-1
+    audio_outport f32<4> icon_out;         // panel drawing: engine index (engine_icon.sksl)
 
     // Two voices: 0 is the left channel (and both when the stereo detune is off), 1 the right.
     VarShape[6] osc;                       // voice * 3 + (0 primary, 1 auxiliary, 2 sync)
@@ -80991,5 +80992,6 @@ component atek_macro
         if (lpg_bypass)
             m = 0.0;
         mod_out = m;
+        icon_out = <(current_engine).f32, 0.0, 0.0, 0.0>;
     }
 }
