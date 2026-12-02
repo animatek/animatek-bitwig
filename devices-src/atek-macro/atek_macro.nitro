@@ -230,7 +230,8 @@ component atek_macro
                                            // 15 chords, 16 wavetable, 17 wave terrain, 18 string machine,
                                            // 19 chiptune, 20-22 six-op FM banks, 23 speech
     audio_inport f32 semi = 0.0;           // pitch offset, -24..+24 semitones
-    value_inport i32 ratio;                // 1:4 1:2 1:1 2:1 4:1 (index 2 = 1:1): octaves down/up
+    value_inport i32 ratio_num;            // pitch ratio, as Bitwig's: numerator 0-99 (0: Hz detune only)
+    value_inport i32 ratio_den;            // and denominator 1-99
     audio_inport f32 detune_hz = 0.0;      // signed frequency offset in Hz, after the ratio
     value_inport bool stereo_detune;       // the right channel gets the opposite Hz offset (a second voice)
     audio_inport f32 harmonics = 0.5;
@@ -80598,6 +80599,27 @@ component atek_macro
     }
 
     // Note plus a frequency offset in Hz, back in semitones.
+    bool pitch_zero = false;               // ratio 0:x: the pitch is only the Hz offset
+
+    // Bitwig's pitch ratio in semitones; 0 for a zero numerator (pitch_zero then takes over).
+    f64 ratio_semitones(i32 num, i32 den)
+    {
+        if (num <= 0)
+            return 0.0;
+        f64 d = (den).f64;
+        if (den < 1)
+            d = 1.0;
+        return 12.0 * log((num).f64 / d) / 0.6931471805599453;
+    }
+
+    // The note that sounds: shifted by hz, or only hz with ratio 0:x.
+    f64 pitch_note(f64 n, f64 hz)
+    {
+        if (pitch_zero)
+            return 69.0 + 12.0 * log(fmax(1.0, hz) / 440.0) / 0.6931471805599453;
+        return shift_hz(n, hz);
+    }
+
     f64 shift_hz(f64 note, f64 hz)
     {
         if (hz == 0.0)
@@ -80748,8 +80770,12 @@ component atek_macro
                 current_engine = e;
             }
 
-            // Pitch, as ATEK303's oscillator: ratio (octaves), semitones, then a Hz offset per voice.
-            f64 note_in_value = key_now + k_semi + 12.0 * ((ratio).f64 - 2.0);
+            // Pitch, as ATEK303's oscillator: ratio (numerator / denominator, as Bitwig's), semitones,
+            // then a Hz offset per voice. Ratio 0:x leaves only the Hz offset.
+            i32 k_ratio_num = ratio_num;
+            i32 k_ratio_den = ratio_den;
+            pitch_zero = k_ratio_num <= 0;
+            f64 note_in_value = key_now + k_semi + ratio_semitones(k_ratio_num, k_ratio_den);
             f64 note = 0.5 * (note_in_value + previous_note);
             previous_note = note_in_value;
             f64 k_hz = clamp_f((detune_hz).f64, -100.0, 100.0);
@@ -80794,7 +80820,7 @@ component atek_macro
                 f64 hz = k_hz;
                 if (v == 1)
                     hz = -k_hz;
-                f64 p_note = apply_modulation(shift_hz(note, hz), k_fm_env, triggered,
+                f64 p_note = apply_modulation(pitch_note(note, hz), k_fm_env, triggered,
                                               envelope_amount * decay_env * decay_env * 48.0, 1.0, -119.0, 120.0);
                 if (v == 0)
                     note_f = note_to_frequency(p_note, fs);

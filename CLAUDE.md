@@ -123,6 +123,18 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   recibe el Nitro: 0 le da la razon de frecuencia (+12 st llega como 2.0), 6 le da semitonos.
   `shared/oscillator_pitch.py` (DOMAINS) usa (6, 6, 2), comprobado con renders (0, +-12 y +7 st
   dentro de 0,1 st); ATEK303 y Macro Synth lo heredan en su proximo build.
+- **Parametros enteros** (Ratio num:den, 2026-12-02): `integer_atom` en `atek303/document.py`, campo
+  por campo como el Step Sequencer de polarity, y `number_field` **sin** `attribute_id` (como polarity;
+  Javier lo arrastro bien a mano). En el Nitro, `value_inport i32`. Ojo al probarlo: un arrastre
+  sintetico con xdotool no lo mueve (en los campos decimales si), el triple clic + teclear si; el
+  bridge no lista los parametros enteros (`device_parameters`) ni los puede fijar. Un `decimal_atom`
+  se ve siempre con 2 decimales (`#297` no son los decimales).
+- **Nunca cambiar el tipo de un parametro con el mismo identificador** (entero -> decimal): Bitwig se
+  cae al abrir un proyecto guardado con el tipo anterior («Invalid preset type found» y fatal,
+  2026-12-02). Un identificador que desaparece (el RATIO de desplegable) no da problemas: el proyecto
+  abre y el parametro nuevo toma su valor por defecto.
+- **El bridge recibe valores normalizados 0-1** en `device_parameter_set` (kind double), salvo que se
+  pase `unit`; mirar `native_min`/`native_max` en `device_parameters`.
 - **Varias cadenas en paralelo** (como Multiband FX): cada `nested_device_chain_slot` recibe su audio
   en la entrada 0 y las notas en la 1, y un segundo `nitro_atom` suma sus salidas (asi lo hace
   Multiband FX-4 de polarity, `terceros/bitwig-devices/Bitwig-6.1.7`). Los puertos estereo se declaran

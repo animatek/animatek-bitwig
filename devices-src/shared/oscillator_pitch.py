@@ -5,8 +5,18 @@ class OscillatorPitch:
     """Ratio, signed semitone/Hz offsets, and right-channel detune inversion."""
 
     SEMITONES = ("dec", "Pitch Offset", "SEMI", "semi", 0.0, "Pitch offset in semitones", -24.0, 24.0)
-    RATIO = ("idx", "Ratio", "RATIO", "ratio", ("1:4", "1:2", "1:1", "2:1", "4:1"),
-             "Oscillator ratio: two octaves down to two octaves up", 2)
+    # Pitch ratio as Bitwig's own (the Grid's Ratio module): two whole numbers dragged on their own,
+    # numerator 0-99 and denominator 1-99. The pitch is scaled by numerator / denominator; 0:x sets
+    # it to zero, leaving the Hertz detune alone in control.
+    # Whole-number parameters with a number field each, as Bitwig's own (tested by hand in Bitwig 6.1.7:
+    # drag, scroll and triple-click typing; the field takes no attribute_id, as polarity's).
+    RATIO_NUM = ("int", "Ratio Numerator", "RATIO_NUM", "ratio_num", 1,
+                 "Pitch ratio numerator: the pitch is scaled by numerator / denominator (0: only the Hz detune)",
+                 0, 99)
+    RATIO_DEN = ("int", "Ratio Denominator", "RATIO_DEN", "ratio_den", 1,
+                 "Pitch ratio denominator: the pitch is scaled by numerator / denominator", 1, 99)
+    # Never change a parameter's type under the same identifier: Bitwig crashes opening a project saved
+    # with the old type ("Invalid preset type found", 2026-12-02).
     DETUNE = ("dec", "Detune", "DETUNE_HZ", "detune_hz", 0.0,
               "Oscillator frequency offset in Hertz", -100.0, 100.0)
     STEREO_DETUNE = ("bool", "Stereo Detune", "STEREO_DETUNE", "stereo_detune", False,

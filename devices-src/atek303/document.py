@@ -69,7 +69,8 @@ PARAMETERS = [
     ("dec", "Key", "KEYTRACK", "keytrack", 0.0, "Filter keyboard tracking: how much the notes move the cutoff"),
     ("dec", "Noise", "NOISE", "noise_level", 0.0, "White noise into the filter, with the oscillator"),
     ("bool", "Filter", "FILTER_ON", "filter_on", True, "Filter on; off bypasses it (the oscillator goes straight through)"),
-    OscillatorPitch.RATIO,
+    OscillatorPitch.RATIO_NUM,
+    OscillatorPitch.RATIO_DEN,
     OscillatorPitch.DETUNE,
     OscillatorPitch.STEREO_DETUNE,
 ]
@@ -175,8 +176,29 @@ def boolean_atom(name, ident, default):
     })
 
 
+def integer_atom(name, ident, default, minimum, maximum):
+    """A whole-number parameter, field for field as polarity's Step Sequencer (Bitwig 6.1.7)."""
+    value_type = obj(143, "integer_value_type", {
+        "min#345": v("Int32", minimum), "max#346": v("Int32", maximum),
+        "default_value#6956": v("Int32", default), "pixel_step_size#4724": v("Double", 0.08),
+        "is_periodic#16666": v("Bool", False),
+    })
+    fields = common_atom_fields(name, ident)
+    fields["should_inherit_name#10561"] = v("Bool", False)
+    fields = {k: fields[k] for k in ("settings#6194", "channel_count#607", "oversampling#608",
+                                     "preset_identifier#701", "name#374", "short_name#821",
+                                     "should_inherit_name#10561", "modulations_to_ignore#3826")}
+    return obj(394, "integer_value_atom", {
+        **fields, "value_type#702": v("Object", value_type),
+        "allow_automation#7489": v("Bool", True), "allow_modulation#7490": v("Bool", True),
+        "value#828": v("Int32", default),
+    })
+
+
 def make_atom(spec):
     kind, name, ident, _port, default, _tip = spec[:6]
+    if kind == "int":
+        return integer_atom(name, ident, default, *spec[6:8])
     if kind == "idx":
         return indexed_atom(name, ident, default, spec[6] if len(spec) > 6 else 0)
     if kind == "bool":
@@ -267,13 +289,15 @@ def popup(binding, tooltip, x, y, w, h=5, color=6, style=0, label_style=0):
     })
 
 
-def number_field(binding, tooltip, x, y, w, h=4, color=6, style=None):
+def number_field(binding, tooltip, x, y, w, h=4, color=6, style=None, integer=False):
     # Only the fields whose types are clear; Bitwig fills in the rest, as for older documents.
+    # A whole-number parameter goes without attribute_id, as polarity's Step Sequencer does (dragging,
+    # scrolling and typing work in Bitwig 6.1.7; a synthetic xdotool drag does not, so test by hand).
     return obj(1713, "number_field_panel_item", {
         "layout_settings#6226": v("Object", grid_layout(x, y, w, h)),
         "is_visible#6309": v("Bool", True), "is_enabled#6310": v("Bool", True),
         "tooltip_text#6867": v("String", tooltip), "data_model#6220": binding,
-        "attribute_id#11012": v("Int16", 712),
+        **({} if integer else {"attribute_id#11012": v("Int16", 712)}),
         "show_value_bar#6581": v("Bool", False), "color#7526": v("Int16", color),
         **({"style#6540": v("Byte", style)} if style is not None else {}),
     })
@@ -437,7 +461,8 @@ def main_panel(layout, ref_of, note_fx_ref, fx_ref, drawing_refs, mod_ref=None, 
         if kind == "popup":
             return popup(binding, tooltip, x, y, w, h or 5, color=color, style=it.get("style", POPUP_HEADER))
         if kind == "field":
-            return number_field(binding, tooltip, x, y, w, h or 4, color=color, style=it.get("style", FIELD_TEXT))
+            return number_field(binding, tooltip, x, y, w, h or 4, color=color, style=it.get("style", FIELD_TEXT),
+                                integer=bool(spec) and spec[0] == "int")
         if kind == "buttons":
             return button_group(binding, tooltip, x, y, w, h or 4, style=it.get("style", BUTTONS_UNDERLINE),
                                 color=it.get("color", OUT_COLOR))

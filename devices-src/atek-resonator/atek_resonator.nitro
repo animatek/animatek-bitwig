@@ -43,7 +43,8 @@ component atek_resonator
     audio_inport f32 damping = 0.5;
     audio_inport f32 position = 0.5;
     audio_inport f32 semi = 0.0;           // pitch offset, -24..+24 semitones (the module's FM input)
-    value_inport i32 ratio;                // 1:4 1:2 1:1 2:1 4:1 (index 2 = 1:1): octaves down/up
+    value_inport i32 ratio_num;            // pitch ratio, as Bitwig's: numerator 0-99 (0: Hz detune only)
+    value_inport i32 ratio_den;            // and denominator 1-99
     audio_inport f32 detune_hz = 0.0;      // signed frequency offset in Hz, after the ratio
     value_inport bool stereo_detune;       // a second resonator for EVEN (right) with the opposite Hz offset
     audio_inport f32 width = 1.0;          // 1: ODD left and EVEN right, as Rings; 0: both centred (mono)
@@ -205,7 +206,9 @@ component atek_resonator
     f64 k_damping = 0.5;
     f64 k_position = 0.5;
     f64 k_semi = 0.0;
-    i32 k_ratio = 2;
+    i32 k_ratio_num = 1;
+    i32 k_ratio_den = 1;
+    bool pitch_zero = false;               // ratio 0:x: the pitch is only the Hz offset
     f64 k_hz = 0.0;
     bool k_stereo = false;
 
@@ -8093,6 +8096,25 @@ component atek_resonator
         part_rng[1] = part_rng[0];
     }
 
+    // Bitwig's pitch ratio in semitones; 0 for a zero numerator (pitch_zero then takes over).
+    f64 ratio_semitones(i32 num, i32 den)
+    {
+        if (num <= 0)
+            return 0.0;
+        f64 d = (den).f64;
+        if (den < 1)
+            d = 1.0;
+        return 12.0 * log((num).f64 / d) / 0.6931471805599453;
+    }
+
+    // The note that sounds: shifted by hz, or only hz with ratio 0:x.
+    f64 pitch_note(f64 n, f64 hz)
+    {
+        if (pitch_zero)
+            return 69.0 + 12.0 * log(fmax(1.0, hz) / 440.0) / 0.6931471805599453;
+        return shift_hz(n, hz);
+    }
+
     // Atek Macro Synth's Hz offset: the note whose frequency is this one's plus hz.
     f64 shift_hz(f64 n, f64 hz)
     {
@@ -8109,11 +8131,10 @@ component atek_resonator
         f64 p_brightness = clamp_f(k_brightness, 0.0, 1.0);
         f64 p_damping = clamp_f(k_damping, 0.0, 1.0);
         f64 p_position = clamp_f(k_position, 0.0, 1.0);
-        // Pitch as Atek Macro Synth: ratio (octaves) and semitones (the module's FM), then a Hz offset.
-        i32 rt = k_ratio;
-        if (rt < 0 || rt > 4)
-            rt = 2;
-        f64 fm = clamp_f(k_semi, -24.0, 24.0) + 12.0 * ((rt).f64 - 2.0);
+        // Pitch as Atek Macro Synth: ratio (numerator / denominator, as Bitwig's) and semitones (the
+        // module's FM), then a Hz offset. Ratio 0:x leaves only the Hz offset.
+        f64 fm = clamp_f(k_semi, -24.0, 24.0) + ratio_semitones(k_ratio_num, k_ratio_den);
+        pitch_zero = k_ratio_num <= 0;
         f64 hz = clamp_f(k_hz, -100.0, 100.0);
         f64 tonic = 48.0;
 
@@ -8207,7 +8228,7 @@ component atek_resonator
             f64 cutoff = p_brightness * (2.0 - p_brightness);
             // The Hz offset, per voice: a pitch shift that keeps the sympathetic strings' intervals.
             f64 voice_note = note[v] + tonic + fm;
-            f64 fm_v = fm + shift_hz(voice_note, hz) - voice_note;
+            f64 fm_v = fm + pitch_note(voice_note, hz) - voice_note;
             f64 frequency = s2r(note[v] + tonic + fm_v - 69.0) * 440.0 / fs;
             f64 filter_cutoff = 10.0 / fs;
             if (lv == active_voice)
@@ -8297,7 +8318,8 @@ component atek_resonator
             k_damping = (damping).f64;
             k_position = (position).f64;
             k_semi = (semi).f64;
-            k_ratio = ratio;
+            k_ratio_num = ratio_num;
+            k_ratio_den = ratio_den;
             k_hz = (detune_hz).f64;
             k_stereo = stereo_detune;
             render_block((EC.samplerate).f64);

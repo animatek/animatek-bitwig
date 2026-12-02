@@ -11,7 +11,7 @@ prueba en Bitwig por el Agent Bridge (render + espectro + CPU).
 | Modulo | Que es | Forma en Bitwig | Dificultad | Notas |
 |---|---|---|---|---|
 | **Plaits** | Oscilador macro | Instrumento (**Atek Macro Synth**) | — | Hecho: los 24 motores (0.10.0, publicado el 02/12). |
-| **Rings** | Resonador (modal, cuerda simpatica, FM) | Instrumento (**Atek Resonator**) y luego efecto | Media | Instrumento 0.3.0 publicado el 02/12 (`devices-src/atek-resonator`): 6 modelos, polifonia 1-4, excitador interno, cadenas Odd/Even, Width y la fila de tono de Macro Synth. El modal y la cuerda de Plaits no servian tal cual (Rings tiene 64 modos y otra cuerda): port propio. Falta la version de efecto (entrada de audio) y el easter egg (String Synth). |
+| **Rings** | Resonador (modal, cuerda simpatica, FM) | Instrumento (**Atek Resonator**) y luego efecto | Media | Instrumento 0.4.0 publicado el 02/12 (`devices-src/atek-resonator`): 6 modelos, polifonia 1-4, excitador interno, cadenas Odd/Even, Width y la fila de tono de Macro Synth. El modal y la cuerda de Plaits no servian tal cual (Rings tiene 64 modos y otra cuerda): port propio. Falta la version de efecto (entrada de audio) y el easter egg (String Synth). |
 | **Clouds** | Granular de textura (+ pitch shifter, looping delay, espectral) | Efecto de audio | Media-alta | Necesita un buffer de ~1-2 s: probar antes cuanto aguanta un array de Nitro (16 K ya va). |
 | **Beads** | Sucesor de Clouds (granular + delay + reverb) | Efecto de audio | Alta | Mas codigo y calidad de buffer variable; despues de Clouds. |
 | **Elements** | Voz modal completa (arco, soplido, golpe + resonador + reverb) | Instrumento | Media-alta | Reutiliza el resonador. |

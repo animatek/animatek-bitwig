@@ -40,7 +40,8 @@ PARAMETERS = [
      "Where the resonator is excited and picked up: comb filtering of the harmonics. FM voice: feedback. "
      "String + reverb: stereo width"),
     OscillatorPitch.SEMITONES,
-    OscillatorPitch.RATIO,
+    OscillatorPitch.RATIO_NUM,
+    OscillatorPitch.RATIO_DEN,
     OscillatorPitch.DETUNE,
     ("bool", "Stereo Detune", "STEREO_DETUNE", "stereo_detune", False,
      "A second resonator for EVEN (right) with the opposite Hertz detune, as Atek Macro Synth's second voice"),

@@ -21,7 +21,8 @@ int main(int argc, char** argv) {
   dev.position = std::atof(argv[7]);
   dev.volume = 0.5f;
   dev.width = getenv("WIDTH") ? std::atof(getenv("WIDTH")) : 1.0f;
-  dev.ratio = getenv("RATIO") ? std::atoi(getenv("RATIO")) : 2;
+  dev.ratio_num = getenv("RATIO_NUM") ? std::atoi(getenv("RATIO_NUM")) : 1;
+  dev.ratio_den = getenv("RATIO_DEN") ? std::atoi(getenv("RATIO_DEN")) : 1;
   dev.detune_hz = getenv("HZ") ? std::atof(getenv("HZ")) : 0.0f;
   dev.stereo_detune = getenv("STEREO") != NULL;
   double seconds = std::atof(argv[8]);

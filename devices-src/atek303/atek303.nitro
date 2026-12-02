@@ -121,7 +121,8 @@ component atek303_v2
     audio_inport f32 keytrack = 0.0;       // filter keyboard tracking: 0 none, 1 = 100 % (follows the notes)
     audio_inport f32 noise_level = 0.0;    // white noise into the filter, with the oscillator
     value_inport bool filter_on;           // off: the filter is bypassed (the oscillator goes straight through)
-    value_inport i32 ratio;                // oscillator ratio 1:4 1:2 1:1 2:1 4:1 (index 2 = 1:1)
+    value_inport i32 ratio_num;            // pitch ratio, as Bitwig's: numerator 0-99 (0: Hz detune only)
+    value_inport i32 ratio_den;            // and denominator 1-99
     audio_inport f32 detune_hz = 0.0;      // signed frequency offset, after the pitch ratio
     value_inport bool stereo_detune;      // invert the frequency offset on the right channel
 
@@ -271,8 +272,15 @@ component atek303_v2
         f64 k_key = fmin(1.0, fmax(0.0, (keytrack).f64));
         f64 k_noise = fmin(1.0, fmax(0.0, (noise_level).f64));
         bool k_filter_on = filter_on;
-        i32 k_ratio = ratio;
-        f64 octave_shift = 12.0 * ((k_ratio).f64 - 2.0);
+        // Pitch ratio as Bitwig's (numerator / denominator); 0:x leaves only the Hz offset.
+        i32 k_ratio_num = ratio_num;
+        i32 k_ratio_den = ratio_den;
+        if (k_ratio_den < 1)
+            k_ratio_den = 1;
+        bool pitch_zero = k_ratio_num <= 0;
+        f64 octave_shift = 0.0;
+        if (!pitch_zero)
+            octave_shift = 12.0 * log((k_ratio_num).f64 / (k_ratio_den).f64) / 0.6931471805599453;
         f64 k_volume = (volume).f64;
         f64 k_phase = fmin(1.0, fmax(0.0, (phase_knob).f64));
         bool k_retrig = retrig;
@@ -386,6 +394,8 @@ component atek303_v2
         f64 c_slide = exp(-1.0 / (fs * 0.001 * slide_ms));
         slew = target + c_slide * (slew - target);
         f64 freq = exp(slew);
+        if (pitch_zero)
+            freq = 0.0;
         f64 offset_hz = fmin(100.0, fmax(-100.0, (detune_hz).f64));
         bool stereo = stereo_detune;
         if (stereo && !was_stereo)
