@@ -58,6 +58,7 @@ def translate(src: str) -> str:
         src = src[:m.start()] + "void note_event(bool is_on, int32_t key, double velocity) {" + body + "}" + src[i:]
     src = re.sub(r"value_inport (\w+) (\w+);", lambda m: f"{TYPES[m.group(1)]} {m.group(2)} = 0;", src)
     src = re.sub(r"audio_inport f32 (\w+)( = [^;]+)?;", lambda m: f"float {m.group(1)}{m.group(2) or ' = 0'};", src)
+    src = re.sub(r"audio_inport (\w+);", r"float \1[2] = {0, 0};", src)      # stereo input
     src = re.sub(r"audio_outport f32<\d+> (\w+);", r"float \1[4];", src)
     src = re.sub(r"audio_outport f32 (\w+);", r"float \1;", src)
     stereo_out = re.findall(r"audio_outport (\w+);", src)
@@ -65,6 +66,7 @@ def translate(src: str) -> str:
     for name in stereo_out:   # `port = vector;` copies both channels
         src = re.sub(rf"\b{name} = (\w+);", rf"{name}[0] = \1[0]; {name}[1] = \1[1];", src)
     src = re.sub(r"\b(f64|f32|i32|bool)\[(\d+)\] (\w+);", lambda m: f"{TYPES[m.group(1)]} {m.group(3)}[{m.group(2)}] = {{}};", src)
+    src = re.sub(r"\bf32<> (\w+) = ([A-Za-z_]\w*);", r"float \1[2] = {\2[0], \2[1]};", src)  # copy a port
     src = re.sub(r"\bf32<> (\w+) = [^;]+;", r"float \1[2] = {0, 0};", src)
     src = re.sub(r"\(EC\.samplerate\)\.f64", "sample_rate", src)
     src = convert_casts(src)

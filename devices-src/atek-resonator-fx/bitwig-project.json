@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "projectId": "animatek.atek-resonator-fx",
+  "name": "Atek Resonator FX",
+  "version": "0.1.0",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.7", "platform": "linux-x86_64"},
+  "identity": {
+    "uuid": "4d13b527-4907-4001-a9a3-2a7971db4cb7",
+    "creator": "Animatek",
+    "category": "Filter"
+  },
+  "presentation": {
+    "type": "instrument",
+    "description": "Resonator effect by Animatek, after Rings by Emilie Gillet (Mutable Instruments, MIT), with its IN patched: the audio input excites the six models (modal resonator, sympathetic strings, inharmonic string, FM voice, chords, string with reverb). The input's onsets strum it with the pitch from Frequency, or notes strum it and set the pitch. Polyphony 1 to 4, ODD and EVEN outputs in their own FX chains, width, dry/wet, and Atek Macro Synth's pitch row.",
+    "tags": "resonator modal string sympathetic physical modelling fm reverb effect animatek"
+  },
+  "sources": {"nitro": ["../atek-resonator/atek_resonator.nitro", "../atek-resonator/atek_resonator_mix.nitro"]},
+  "output": {
+    "path": "build/linux-6.1.7/Atek Resonator FX.bwdevice",
+    "libraryPath": "Atek Resonator FX.bwdevice"
+  }
+}

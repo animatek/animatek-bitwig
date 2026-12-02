@@ -49,11 +49,23 @@ component atek_resonator
     value_inport bool stereo_detune;       // a second resonator for EVEN (right) with the opposite Hz offset
     audio_inport f32 width = 1.0;          // 1: ODD left and EVEN right, as Rings; 0: both centred (mono)
     audio_inport f32 volume = 0.5;
+    // FX ONLY BEGIN: Atek Resonator FX's ports. atek-resonator/build.py removes these blocks, so that the
+    // instrument keeps the ports it had (an instrument with extra ports stayed silent in Bitwig 6.1.7).
+    value_inport i32 strum_source;         // 0 Input: the onsets of the input strum, pitch from Frequency
+                                           // (Rings with STRUM and V/OCT unpatched); 1 Notes: each note
+                                           // strums and sets the pitch (STRUM and V/OCT patched)
+    audio_inport f32 frequency = 36.0;     // the module's FREQUENCY knob: semitones above C0 (Input strum)
+    audio_inport f32 mix = 1.0;            // dry/wet
+    audio_inport in;                       // the audio input (Rings' IN, the sum of both channels)
+    // FX ONLY END
 
     // Rings' two outputs, each placed in the stereo field by Width, to their own FX chains (then summed
     // by atek_resonator_mix.nitro): ODD (OUT) and EVEN (AUX).
     audio_outport odd_out;
     audio_outport even_out;
+    // FX ONLY BEGIN
+    audio_outport dry_out;                 // FX: the input, delayed to line up with the resonator, times 1 - mix
+    // FX ONLY END
 
     // ---- lookup tables (gen_tables.py) ----
     f64[5121] lut_sine;
@@ -198,6 +210,30 @@ component atek_resonator
     f64 rlfo_value_0 = 0.0;
     f64 rlfo_value_1 = 0.0;
 
+    // ---- the audio input (Atek Resonator FX) ----
+    bool fx_device = false;                // FX BUILD FLAG: atek-resonator-fx/build.py sets it to true
+    bool internal_exciter = true;          // false in the FX: the input excites the resonator
+    f64[24] in_buffer;                     // the block being received
+    f64[24] in_block;                      // the last complete block, which the resonator processes
+    f64 in_level = 0.0;                    // rings.cc's noise gate
+    f64[128] dry_delay;                    // (left, right) pairs: 48 samples of latency to line up
+    i32 dry_pos = 0;
+    i32 strum_inhibit = 0;                 // Strummer
+    // OnsetDetector (onset_detector.h): compressor, two NaiveSvf, three band envelopes, ZScorer
+    f64 od_level = 0.0;
+    f64 od_lm_lp = 0.0;
+    f64 od_lm_bp = 0.0;
+    f64 od_mh_lp = 0.0;
+    f64 od_mh_bp = 0.0;
+    f64[3] od_envelope;
+    f64[3] od_energy;
+    f64[72] od_bands;                      // band * 24 + n
+    f64 od_df = 0.0;
+    f64 od_z_mean = 0.0;
+    f64 od_z_var = 0.0;
+    f64 od_inhibit_threshold = 0.0;
+    i32 od_inhibit_counter = 0;
+
     // ---- the inputs, read at the start of each block (ports are read in process only) ----
     i32 k_model = 0;
     i32 k_polyphony = 0;
@@ -206,6 +242,11 @@ component atek_resonator
     f64 k_damping = 0.5;
     f64 k_position = 0.5;
     f64 k_semi = 0.0;
+    i32 k_strum_source = 0;
+    f64 k_frequency = 36.0;
+    f64 k_mix = 1.0;
+    f64 k_in_l = 0.0;                      // the current input sample (FX)
+    f64 k_in_r = 0.0;
     i32 k_ratio_num = 1;
     i32 k_ratio_den = 1;
     bool pitch_zero = false;               // ratio 0:x: the pitch is only the Hz offset
@@ -7152,7 +7193,7 @@ component atek_resonator
     void render_modal(i32 v, bool strum, f64 frequency, f64 filter_cutoff, f64 p_structure, f64 p_brightness,
                       f64 p_damping, f64 p_position)
     {
-        if (strum && v == po * 4 + active_voice)
+        if (internal_exciter && strum && v == po * 4 + active_voice)
             resonator_input[0] = resonator_input[0] + 0.25 * s2r(filter_cutoff * filter_cutoff * 24.0) / filter_cutoff;
         excitation_process(v);
 
@@ -7626,9 +7667,17 @@ component atek_resonator
         }
         excitation_process(v);
         // noise burst (internal exciter)
-        if (strum && v == po * 4 + active_voice)
-            plucker_trigger(v, frequency, filter_cutoff * 8.0, p_position);
-        plucker_process(v);
+        if (internal_exciter)
+        {
+            if (strum && v == po * 4 + active_voice)
+                plucker_trigger(v, frequency, filter_cutoff * 8.0, p_position);
+            plucker_process(v);
+        }
+        else
+        {
+            for (i32 n = 0; n < 24; ++n)
+                noise_burst[n] = 0.0;
+        }
         f64 pole = 1.0 - 10.0 / fs;
         for (i32 n = 0; n < 24; ++n)
         {
@@ -7663,7 +7712,7 @@ component atek_resonator
             bool sympathetic = false;
             if (current_model == 5)
                 s_damping = s_damping * (2.0 - s_damping);
-            if (string > 0)
+            if (string > 0 && internal_exciter)
             {
                 s_brightness = s_brightness * (2.0 - s_brightness);
                 s_brightness = s_brightness * (2.0 - s_brightness);
@@ -7727,7 +7776,7 @@ component atek_resonator
     void render_fm(i32 v, bool strum, f64 frequency, f64 p_structure, f64 p_brightness, f64 p_damping,
                    f64 p_position, f64 fs)
     {
-        if (strum && v == po * 4 + active_voice)
+        if (internal_exciter && strum && v == po * 4 + active_voice)
         {
             fm_amplitude_envelope[v] = 1.0;
             fm_brightness_envelope[v] = 1.0;
@@ -8096,6 +8145,111 @@ component atek_resonator
         part_rng[1] = part_rng[0];
     }
 
+    // stmlib::NaiveSvf::Split on od_bands: in band `from`, low into band `low`, high into band `high`.
+    void od_split(bool mid_high, f64 f, i32 from, i32 low, i32 high)
+    {
+        f64 lp = od_lm_lp;
+        f64 bp = od_lm_bp;
+        if (mid_high)
+        {
+            lp = od_mh_lp;
+            bp = od_mh_bp;
+        }
+        for (i32 n = 0; n < 24; ++n)
+        {
+            f64 notch = od_bands[from * 24 + n] - bp * 2.0;
+            lp = lp + f * bp;
+            f64 hp = notch - lp;
+            bp = bp + f * hp;
+            od_bands[low * 24 + n] = lp;
+            od_bands[high * 24 + n] = hp;
+        }
+        if (mid_high)
+        {
+            od_mh_lp = lp;
+            od_mh_bp = bp;
+        }
+        else
+        {
+            od_lm_lp = lp;
+            od_lm_bp = bp;
+        }
+    }
+
+    // Rings' OnsetDetector on the last input block (Strummer: low 8 Hz, low-mid 160 Hz, mid-high
+    // 1600 Hz, one decision per block, inter-onset interval 10 ms).
+    bool onset_process(f64 fs)
+    {
+        f64 decimated_sr = fs / 24.0;
+        f64 ioi_f = 1.0 / (0.01 * decimated_sr);
+        f64 attack_c = ioi_f * 10.0;
+        f64 decay_c = ioi_f * 0.05;
+        for (i32 n = 0; n < 24; ++n)
+        {
+            f64 x = in_block[n];
+            f64 e = fabs(x) - od_level;
+            if (e > 0.0)
+                od_level = od_level + attack_c * e;
+            else
+                od_level = od_level + decay_c * e;
+            od_bands[n] = x / (1.0 / 40.0 + od_level);
+        }
+        od_split(true, 6.283185307179586 * fmin(1600.0 / fs, 0.158), 0, 1, 2);
+        od_split(false, 6.283185307179586 * fmin(160.0 / fs, 0.158), 1, 0, 1);
+        f64 attack = 160.0 / fs;
+        f64 decay = 8.0 / fs * 0.25;
+        f64 df = 0.0;
+        f64 total = 0.0;
+        for (i32 k = 0; k < 3; ++k)
+        {
+            i32 increment = 4;
+            if (k == 1)
+                increment = 2;
+            else if (k == 2)
+                increment = 1;
+            f64 energy = 0.0;
+            f64 env = od_envelope[k];
+            for (i32 j = 0; j < 24; ++j)
+            {
+                if (j % increment == 0)
+                {
+                    f64 sq = od_bands[k * 24 + j] * od_bands[k * 24 + j];
+                    f64 e = sq - env;
+                    if (e > 0.0)
+                        env = env + attack * e;
+                    else
+                        env = env + decay * e;
+                    energy = energy + env;
+                }
+            }
+            energy = sqrt(energy) * (increment).f64;
+            od_envelope[k] = env;
+            f64 derivative = energy - od_energy[k];
+            df = df + derivative + fabs(derivative);
+            od_energy[k] = energy;
+            total = total + energy;
+        }
+        od_df = od_df + 0.05 * (df - od_df);
+        f64 z_coef = ioi_f * 0.05;
+        f64 centered = od_df - od_z_mean;
+        od_z_mean = od_z_mean + z_coef * centered;
+        od_z_var = od_z_var + z_coef * (centered * centered - od_z_var);
+        bool outlier = centered > sqrt(od_z_var) && centered > 0.01;
+        bool onset = outlier && total >= od_inhibit_threshold && od_inhibit_counter == 0;
+        if (onset)
+        {
+            od_inhibit_threshold = total * 1.5;
+            od_inhibit_counter = (trunc_f(0.01 * decimated_sr)).i32;
+        }
+        else
+        {
+            od_inhibit_threshold = od_inhibit_threshold - od_inhibit_threshold / (0.01 * decimated_sr);
+            if (od_inhibit_counter > 0)
+                od_inhibit_counter = od_inhibit_counter - 1;
+        }
+        return onset;
+    }
+
     // Bitwig's pitch ratio in semitones; 0 for a zero numerator (pitch_zero then takes over).
     f64 ratio_semitones(i32 num, i32 den)
     {
@@ -8173,7 +8327,31 @@ component atek_resonator
             chord = 10;
 
         bool strum = false;
-        if (queue_count > 0)
+        internal_exciter = !fx_device;
+        bool input_strum = fx_device && k_strum_source == 0;
+        bool has_onset = false;
+        if (fx_device)
+            has_onset = onset_process(fs);
+        if (input_strum)
+        {
+            // Rings with STRUM and V/OCT unpatched and a cable in IN: note 0, the tonic from the
+            // FREQUENCY knob (not quantized), and the Strummer strums on the input's onsets with four
+            // times its inhibit time. Notes are ignored.
+            queue_count = 0;
+            last_note = 0.0;
+            tonic = 12.0 + clamp_f(k_frequency, 0.0, 60.0);
+            strum = has_onset;
+            if (strum_inhibit > 0)
+            {
+                strum_inhibit = strum_inhibit - 1;
+                strum = false;
+            }
+            else if (strum)
+            {
+                strum_inhibit = (trunc_f(0.01 * fs / 24.0)).i32 * 4;
+            }
+        }
+        else if (queue_count > 0)
         {
             last_note = (queue[0]).f64 - tonic;
             for (i32 i = 1; i < queue_count; ++i)
@@ -8232,12 +8410,24 @@ component atek_resonator
             f64 frequency = s2r(note[v] + tonic + fm_v - 69.0) * 440.0 / fs;
             f64 filter_cutoff = 10.0 / fs;
             if (lv == active_voice)
-                filter_cutoff = frequency * s2r((cutoff - 0.5) * 96.0);
+            {
+                if (internal_exciter)
+                    filter_cutoff = frequency * s2r((cutoff - 0.5) * 96.0);
+                else
+                    filter_cutoff = 0.4 * s2r((cutoff - 1.0) * 108.0);
+            }
             filter_cutoff = fmin(filter_cutoff, 0.499);
-            excitation_set(v, filter_cutoff, 1.5);
-            // The internal exciter: nothing comes in.
+            f64 filter_q = 1.5;
+            if (!internal_exciter)
+                filter_q = 0.8;
+            excitation_set(v, filter_cutoff, filter_q);
+            // The input: silence with the internal exciter, IN for the active voice in the FX.
             for (i32 n = 0; n < 24; ++n)
+            {
                 resonator_input[n] = 0.0;
+                if (!internal_exciter && lv == active_voice)
+                    resonator_input[n] = in_block[n];
+            }
             if (current_model == 0)
                 render_modal(v, strum, frequency, filter_cutoff, p_structure, p_brightness, p_damping, p_position);
             else if (current_model == 3)
@@ -8311,6 +8501,12 @@ component atek_resonator
     {
         if (block_pos == 0)
         {
+            for (i32 n = 0; n < 24; ++n)
+                in_block[n] = in_buffer[n];
+            // FX ONLY BEGIN
+            k_strum_source = strum_source;
+            k_frequency = (frequency).f64;
+            // FX ONLY END
             k_model = model;
             k_polyphony = polyphony;
             k_structure = (structure).f64;
@@ -8328,14 +8524,36 @@ component atek_resonator
         block_pos = block_pos + 1;
         if (block_pos >= 24)
             block_pos = 0;
+        // The input (FX): the sum of both channels into IN, with rings.cc's noise gate.
+        // FX ONLY BEGIN
+        f32<> input = in;
+        k_in_l = (input[0]).f64;
+        k_in_r = (input[1]).f64;
+        k_mix = (mix).f64;
+        // FX ONLY END
+        f64 in_l = k_in_l;
+        f64 in_r = k_in_r;
+        f64 x = 0.5 * (in_l + in_r);
+        f64 level_error = x * x - in_level;
+        if (level_error > 0.0)
+            in_level = in_level + level_error * 0.1;
+        else
+            in_level = in_level + level_error * 0.0001;
+        f64 gate = 1.0;
+        if (in_level <= 0.00003)
+            gate = in_level / 0.00003;
+        in_buffer[pos] = gate * x;
         f64 level = 2.0 * clamp_f((volume).f64, 0.0, 1.0);
         // Width: ODD goes (1 + w) / 2 to the left and (1 - w) / 2 to the right, EVEN the other way round,
         // so the sum is mid + w * side: Rings' L/R at 1, the mono mix of both on both sides at 0.
         f64 w = clamp_f((width).f64, 0.0, 1.0);
         f64 near = 0.5 * (1.0 + w);
         f64 far = 0.5 * (1.0 - w);
-        f64 odd = part_out[pos] * level;
-        f64 even = part_aux[pos] * level;
+        f64 wet = 1.0;
+        if (fx_device)
+            wet = clamp_f(k_mix, 0.0, 1.0);
+        f64 odd = part_out[pos] * level * wet;
+        f64 even = part_aux[pos] * level * wet;
         if (stereo_active)
             even = part_aux[24 + pos] * level;
         f32<> odd_result = 0.0;
@@ -8346,5 +8564,19 @@ component atek_resonator
         even_result[0] = (even * far).f32;
         even_result[1] = (even * near).f32;
         even_out = even_result;
+        // The dry input, 48 samples late (a block in, a block out) to line up with the resonator.
+        i32 read = (dry_pos + 64 - 48) % 64;
+        f32<> dry_result = 0.0;
+        if (fx_device)
+        {
+            dry_result[0] = (dry_delay[2 * read] * (1.0 - wet)).f32;
+            dry_result[1] = (dry_delay[2 * read + 1] * (1.0 - wet)).f32;
+        }
+        dry_delay[2 * dry_pos] = in_l;
+        dry_delay[2 * dry_pos + 1] = in_r;
+        dry_pos = (dry_pos + 1) % 64;
+        // FX ONLY BEGIN
+        dry_out = dry_result;
+        // FX ONLY END
     }
 }

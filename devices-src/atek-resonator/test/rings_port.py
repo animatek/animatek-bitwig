@@ -4,6 +4,7 @@ model for the Nitro version. It mirrors rings/dsp/part.cc and what it uses, in f
 
     python rings_port.py <out.f32> <model> <polyphony> <structure> <brightness> <damping>
                          <position> <seconds> <tonic> <t:note> ...      (same as rings_ref)
+    RINGS_INPUT, RINGS_MODE and RINGS_TRANSPOSE as for rings_ref: audio into IN.
 
 Pitch uses stmlib's table SemitonesToRatio, as the module and the Nitro do;
 --pow uses 2^(x/12) instead; --seed N starts stmlib's Random at N instead of 0x21.
@@ -687,6 +688,81 @@ class Limiter:
             r[n] = soft_limit(rp * g * 0.8)
 
 
+# ---------------------------------------------------------------- onset detector (strummer.h, onset_detector.h)
+class OnsetDetector:
+    def __init__(self, low, low_mid, mid_high, decimated_sr, ioi_time):
+        ioi_f = 1.0 / (ioi_time * decimated_sr)
+        self.c_attack, self.c_decay, self.c_skew, self.c_level = ioi_f * 10.0, ioi_f * 0.05, 1.0 / 40.0, 0.0
+        self.lm = NaiveSvf(); self.lm.set_f_q(low_mid, 0.5)
+        self.mh = NaiveSvf(); self.mh.set_f_q(mid_high, 0.5)
+        self.attack = [low_mid] * 3
+        self.decay = [low * 0.25] * 3
+        self.envelope = [0.0] * 3
+        self.energy = [0.0] * 3
+        self.z_coef = ioi_f * 0.05
+        self.z_mean = self.z_var = 0.0
+        self.inhibit_time = int(ioi_time * decimated_sr)
+        self.inhibit_decay = 1.0 / (ioi_time * decimated_sr)
+        self.inhibit_threshold = 0.0
+        self.inhibit_counter = 0
+        self.onset_df = 0.0
+
+    @staticmethod
+    def split(svf, x):
+        """NaiveSvf::Split for one sample: (low, high)."""
+        notch = x - svf.bp * svf.damp
+        svf.lp += svf.f * svf.bp
+        hp = notch - svf.lp
+        svf.bp += svf.f * hp
+        return svf.lp, hp
+
+    def process(self, samples):
+        n = len(samples)
+        b0 = [0.0] * n
+        for i, x in enumerate(samples):
+            e = abs(x) - self.c_level
+            self.c_level += (self.c_attack if e > 0 else self.c_decay) * e
+            b0[i] = x / (self.c_skew + self.c_level)
+        b1 = [0.0] * n
+        b2 = [0.0] * n
+        for i in range(n):
+            b1[i], b2[i] = self.split(self.mh, b0[i])
+        for i in range(n):
+            b0[i], b1[i] = self.split(self.lm, b1[i])
+        bands = (b0, b1, b2)
+        onset_df = 0.0
+        total = 0.0
+        for k in range(3):
+            s_ = bands[k]
+            energy = 0.0
+            env = self.envelope[k]
+            inc = 4 >> k
+            for j in range(0, n, inc):
+                e = s_[j] * s_[j] - env
+                env += (self.attack[k] if e > 0 else self.decay[k]) * e
+                energy += env
+            energy = math.sqrt(energy) * inc
+            self.envelope[k] = env
+            derivative = energy - self.energy[k]
+            onset_df += derivative + abs(derivative)
+            self.energy[k] = energy
+            total += energy
+        self.onset_df += 0.05 * (onset_df - self.onset_df)
+        centered = self.onset_df - self.z_mean
+        self.z_mean += self.z_coef * centered
+        self.z_var += self.z_coef * (centered * centered - self.z_var)
+        outlier = centered > math.sqrt(self.z_var) * 1.0 and centered > 0.01
+        has_onset = outlier and total >= self.inhibit_threshold and not self.inhibit_counter
+        if has_onset:
+            self.inhibit_threshold = total * 1.5
+            self.inhibit_counter = self.inhibit_time
+        else:
+            self.inhibit_threshold -= self.inhibit_decay * self.inhibit_threshold
+            if self.inhibit_counter:
+                self.inhibit_counter -= 1
+        return has_onset
+
+
 # ---------------------------------------------------------------- Part
 BRYAN_CHORDS = [
     [[-12, -0.01, 0, 0.01, 0.02, 11.98, 11.99, 12], [-12, -5, 0, 6.99, 7, 11.99, 12, 19],
@@ -942,13 +1018,21 @@ class Part:
         self.limiter.process(out, aux, size, MODEL_GAINS[self.model])
 
 
-def render(model, polyphony, structure, brightness, damping, position, seconds, tonic, events, seed=0x21):
+def render(model, polyphony, structure, brightness, damping, position, seconds, tonic, events, seed=0x21,
+           input_signal=None, onset_mode=False, transpose=0.0):
+    """input_signal: audio into IN (no internal exciter), with the firmware's noise gate. onset_mode:
+    V/OCT and STRUM unpatched (note 0, tonic 12 + transpose, strums on the input's onsets)."""
     Random.state = seed
+    external = input_signal is not None
+    onset = OnsetDetector(8.0 / FS, 160.0 / FS, 1600.0 / FS, FS / BLOCK, 0.01)
+    in_level = 0.0
+    pos = 0
     part = Part()
     part.set_polyphony(polyphony)
     part.set_model(model)
     patch = dict(structure=structure, brightness=brightness, damping=damping, position=position)
-    ev = sorted((int(t * FS / BLOCK), n) for t, n in events)
+    # The block of each event as rings_ref computes it, in float32 (2.1 s falls in block 4199 there).
+    ev = sorted((int(f32(f32(f32(t) * f32(FS)) / f32(BLOCK))), n) for t, n in events)
     inhibit = 0
     inhibit_timer = int(0.01 * FS / BLOCK)
     chord = 0
@@ -967,12 +1051,27 @@ def render(model, polyphony, structure, brightness, damping, position, seconds, 
         c = structure * 10.0
         hysteresis = -0.1 if c - chord > 0.0 else 0.1
         chord = max(0, min(10, int(c + hysteresis + 0.5)))
+        if external:             # rings.cc: the noise gate
+            for i in range(BLOCK):
+                x = input_signal[pos] if pos < len(input_signal) else 0.0
+                pos += 1
+                e = x * x - in_level
+                in_level += e * (0.1 if e > 0.0 else 0.0001)
+                gain = (1.0 / 0.00003) * in_level if in_level <= 0.00003 else 1.0
+                inp[i] = gain * x
+        has_onset = onset.process(inp) if external else False
+        timer = inhibit_timer
+        p_tonic, p_note = tonic, note
+        if onset_mode:           # Strummer with STRUM and V/OCT unpatched and something in IN
+            strum = has_onset
+            timer *= 4
+            p_tonic, p_note = 12.0 + transpose, 0.0
         if inhibit:              # Strummer: inhibit after a strum
             inhibit -= 1
             strum = False
         elif strum:
-            inhibit = inhibit_timer
-        ps = dict(internal_exciter=True, strum=strum, tonic=tonic, note=note, fm=0.0, chord=chord)
+            inhibit = timer
+        ps = dict(internal_exciter=not external, strum=strum, tonic=p_tonic, note=p_note, fm=0.0, chord=chord)
         part.process(ps, patch, inp, out, aux, BLOCK)
         for i in range(BLOCK):
             data.append(out[i])
@@ -994,7 +1093,14 @@ def main(argv):
     model, poly = int(argv[1]), int(argv[2])
     structure, brightness, damping, position, seconds, tonic = map(float, argv[3:9])
     events = [tuple(map(float, e.split(":"))) for e in argv[9:]]
-    data = render(model, poly, structure, brightness, damping, position, seconds, tonic, events, seed)
+    import os
+    signal = None
+    if os.environ.get("RINGS_INPUT"):
+        a = array.array("f"); a.frombytes(open(os.environ["RINGS_INPUT"], "rb").read()); signal = list(a)
+    onset_mode = signal is not None and os.environ.get("RINGS_MODE") == "onset"
+    transpose = float(os.environ.get("RINGS_TRANSPOSE", "0"))
+    data = render(model, poly, structure, brightness, damping, position, seconds, tonic, events, seed,
+                  signal, onset_mode, transpose)
     array.array("f", data).tofile(open(path, "wb"))
 
 

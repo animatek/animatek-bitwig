@@ -135,6 +135,19 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   abre y el parametro nuevo toma su valor por defecto.
 - **El bridge recibe valores normalizados 0-1** en `device_parameter_set` (kind double), salvo que se
   pase `unit`; mirar `native_min`/`native_max` en `device_parameters`.
+- **No anadir puertos a un Nitro que ya funciona si el device no los conecta** (2026-12-02): con
+  entradas sin conectar Atek Resonator se quedo mudo, y conectandolas a otros parametros el motor de
+  audio se cayo al exportar (y con el, Bitwig). Para compartir codigo entre instrumento y efecto, los
+  bloques `// FX ONLY BEGIN` ... `// FX ONLY END` del Nitro los quita el `build.py` del instrumento, que
+  queda con sus puertos de siempre.
+- **Efecto de audio** (Atek Resonator FX): `device_type#391` 0, `suggest_for_audio_input`, y en los
+  metadatos `device_type` «audio_to_audio» y `has_audio_input`, como el OTT de polarity. El audio entra
+  por el proxy de entrada (`audio_inport in;` estereo en el Nitro). Tambien recibe notas en una pista de
+  instrumento.
+- **`project_new` no siempre conecta el motor de audio** a la pestana nueva (una exportacion espera para
+  siempre): `project_select_tab` con `activate_engine`.
+- **La captura de la ventana de Bitwig** (`import -window`) falla si otra ventana la tapa: Javier puede
+  estar usando el ordenador; no subir Bitwig por encima.
 - **Varias cadenas en paralelo** (como Multiband FX): cada `nested_device_chain_slot` recibe su audio
   en la entrada 0 y las notas en la 1, y un segundo `nitro_atom` suma sus salidas (asi lo hace
   Multiband FX-4 de polarity, `terceros/bitwig-devices/Bitwig-6.1.7`). Los puertos estereo se declaran
@@ -146,6 +159,10 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   referencia en C++ (`build_ref.sh`, compila el Rings real de `terceros/`), el port en Python
   (`rings_port.py`), las comparaciones (`compare.py`, `compare_bitwig.py`, que lee WAV float y mide
   tambien el espectro, para lo que depende de fases libres o del aleatorio) y `nitro_run.cc`.
+  Con `RINGS_INPUT` (audio en IN), `RINGS_MODE` (notes/onset) y `RINGS_TRANSPOSE` las tres herramientas
+  prueban el modo efecto; `make_input.py` hace la senal de prueba. **Atek Resonator FX**
+  (`devices-src/atek-resonator-fx/`) compila el mismo Nitro con `fx_device = true` y el documento del
+  instrumento con `fx=True`.
 
 ## Editor de paneles
 

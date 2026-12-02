@@ -1,0 +1,272 @@
+{
+  "panel": {
+    "width": 83,
+    "height": 53
+  },
+  "sections": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 44,
+      "h": 53,
+      "items": [
+        {
+          "type": "popup",
+          "param": "MODEL",
+          "x": 1,
+          "y": 1,
+          "w": 42,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "STRUCTURE",
+          "x": 2,
+          "y": 6,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "BRIGHTNESS",
+          "x": 23,
+          "y": 6,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "DAMPING",
+          "x": 2,
+          "y": 26,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "POSITION",
+          "x": 23,
+          "y": 26,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "field",
+          "param": "RATIO_NUM",
+          "x": 3,
+          "y": 48,
+          "w": 3,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        },
+        {
+          "type": "label",
+          "text": ":",
+          "x": 6,
+          "y": 48,
+          "w": 2,
+          "h": 4,
+          "color": 1
+        },
+        {
+          "type": "field",
+          "param": "RATIO_DEN",
+          "x": 8,
+          "y": 48,
+          "w": 3,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        },
+        {
+          "type": "field",
+          "param": "SEMI",
+          "x": 12,
+          "y": 48,
+          "w": 9,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        },
+        {
+          "type": "toggle",
+          "param": "STEREO_DETUNE",
+          "icon": "device/bipolar",
+          "x": 24,
+          "y": 48,
+          "w": 5,
+          "h": 4,
+          "style": 2,
+          "color": 1
+        },
+        {
+          "type": "field",
+          "param": "DETUNE_HZ",
+          "x": 29,
+          "y": 48,
+          "w": 12,
+          "h": 4,
+          "style": 1,
+          "color": 1
+        }
+      ]
+    },
+    {
+      "x": 45,
+      "y": 0,
+      "w": 18,
+      "h": 53,
+      "items": [
+        {
+          "type": "label",
+          "text": "Voices",
+          "x": 1,
+          "y": 1,
+          "w": 16,
+          "h": 3,
+          "color": 4
+        },
+        {
+          "type": "buttons",
+          "param": "POLYPHONY",
+          "x": 1,
+          "y": 5,
+          "w": 16,
+          "h": 4,
+          "color": 4
+        },
+        {
+          "type": "label",
+          "text": "Strum",
+          "x": 1,
+          "y": 11,
+          "w": 16,
+          "h": 3,
+          "color": 4
+        },
+        {
+          "type": "buttons",
+          "param": "STRUM_SOURCE",
+          "x": 1,
+          "y": 15,
+          "w": 16,
+          "h": 4,
+          "color": 4
+        },
+        {
+          "type": "knob",
+          "param": "FREQUENCY",
+          "x": 4,
+          "y": 21,
+          "size": 1,
+          "color": 4
+        },
+        {
+          "type": "label",
+          "text": "Frequency",
+          "x": 1,
+          "y": 30,
+          "w": 16,
+          "h": 3,
+          "color": 6
+        },
+        {
+          "type": "knob",
+          "param": "MIX",
+          "x": 4,
+          "y": 38,
+          "size": 1,
+          "color": 0
+        },
+        {
+          "type": "label",
+          "text": "Mix",
+          "x": 3,
+          "y": 47,
+          "w": 12,
+          "h": 3,
+          "color": 6
+        }
+      ]
+    },
+    {
+      "x": 64,
+      "y": 0,
+      "w": 19,
+      "h": 53,
+      "items": [
+        {
+          "type": "chain",
+          "chain": "NOTE_FX",
+          "x": 1,
+          "y": 1,
+          "w": 17,
+          "h": 6
+        },
+        {
+          "type": "chain",
+          "chain": "ODD_FX",
+          "x": 1,
+          "y": 8,
+          "w": 8,
+          "h": 6,
+          "color": 1
+        },
+        {
+          "type": "chain",
+          "chain": "EVEN_FX",
+          "x": 10,
+          "y": 8,
+          "w": 8,
+          "h": 6,
+          "color": 4
+        },
+        {
+          "type": "chain",
+          "chain": "FX",
+          "x": 1,
+          "y": 15,
+          "w": 17,
+          "h": 6
+        },
+        {
+          "type": "knob",
+          "param": "WIDTH",
+          "x": 4,
+          "y": 24,
+          "size": 1,
+          "color": 0
+        },
+        {
+          "type": "label",
+          "text": "Width",
+          "x": 3,
+          "y": 33,
+          "w": 12,
+          "h": 3,
+          "color": 6
+        },
+        {
+          "type": "knob",
+          "param": "VOLUME",
+          "x": 4,
+          "y": 38,
+          "size": 1,
+          "color": 0
+        },
+        {
+          "type": "label",
+          "text": "Out",
+          "x": 3,
+          "y": 47,
+          "w": 12,
+          "h": 3,
+          "color": 6
+        }
+      ]
+    }
+  ]
+}
