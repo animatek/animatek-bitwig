@@ -23,7 +23,7 @@ PARAMETERS = [
       "Swarm", "Particle", "Noise",
       "VA Filter", "Phase Distortion", "Additive", "Grain",
       "Chords", "Wavetable", "Wave Terrain", "String Machine", "Chiptune",
-      "Six-Op FM 1", "Six-Op FM 2", "Six-Op FM 3"],
+      "Six-Op FM 1", "Six-Op FM 2", "Six-Op FM 3", "Speech"],
      "Synthesis engine", 0),
     OscillatorPitch.SEMITONES,
     OscillatorPitch.RATIO,
@@ -31,13 +31,20 @@ PARAMETERS = [
     OscillatorPitch.STEREO_DETUNE,
     ("dec", "Harmonics", "HARMONICS", "harmonics", 0.5,
      "VA: detune. Waveshaping: waveshaper. FM: ratio. String/Modal: inharmonicity. Bass drum: attack FM and "
-     "drive. Snare/Hi-hat: noise amount. Swarm: pitch spread. Particle: frequency spread. Noise: filter shape"),
+     "drive. Snare/Hi-hat: noise amount. Swarm: pitch spread. Particle: frequency spread. Noise: filter shape. "
+     "VA filter: resonance. Phase distortion: ratio. Additive: bumps. Grain: formant ratio. Chords/String machine/"
+     "Chiptune: chord. Wavetable: bank. Wave terrain: terrain. Six-op FM: patch. Speech: voice and word bank"),
     ("dec", "Timbre", "TIMBRE", "timbre", 0.5,
      "VA: pulse width and sync. Waveshaping: wavefolder. FM: index. String/Modal: brightness. Drums: tone. "
-     "Swarm: grain density. Particle: density. Noise: clock rate"),
+     "Swarm: grain density. Particle: density. Noise: clock rate. VA filter: cutoff. Phase distortion: index. "
+     "Additive: brightness. Grain: formant. Chords: inversion. Wavetable: row. Wave terrain: path size. "
+     "String machine: filter and chorus. Chiptune: inversion or arpeggio. Six-op FM: brightness. Speech: formants"),
     ("dec", "Morph", "MORPH", "morph", 0.5,
      "VA: saw shape. Waveshaping: asymmetry. FM: feedback. String/Modal: decay. Drums: decay. "
-     "Swarm: grain size. Particle: resonance and diffusion. Noise: resonance"),
+     "Swarm: grain size. Particle: resonance and diffusion. Noise: resonance. VA filter: waveform. "
+     "Phase distortion: shape. Additive: slope. Grain: shape. Chords: waveform. Wavetable: column. "
+     "Wave terrain: path offset. String machine: registration. Chiptune: pulse width. Six-op FM: envelope. "
+     "Speech: phoneme or word"),
     ("dec", "Pitch Env", "FM_ENV", "fm_env", 0.0, "Internal envelope to pitch (up to 4 octaves)", -1.0, 1.0),
     ("dec", "Timbre Env", "TIMBRE_ENV", "timbre_env", 0.0, "Internal envelope to Timbre", -1.0, 1.0),
     ("dec", "Morph Env", "MORPH_ENV", "morph_env", 0.0, "Internal envelope to Morph", -1.0, 1.0),

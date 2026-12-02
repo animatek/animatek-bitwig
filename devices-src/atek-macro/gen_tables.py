@@ -145,6 +145,77 @@ def fm_compile(ops: list[int]) -> list[int]:
     return calls
 
 
+# ---- speech: phoneme tables and the LPC word banks, decoded to frames ----
+LPC_FRAMES_SIZE = 30144                    # 2512 frames x 12
+SPEECH_MAX_WORDS = 33                       # word boundaries per bank (kLPCSpeechSynthMaxWords + 1)
+
+
+def c_numbers(path: Path, start: str) -> list[int]:
+    """The integers of the C array that starts at `start` (comments removed)."""
+    text = path.read_text(encoding="utf-8")
+    i = text.index(start)
+    body = re.sub(r"//[^\n]*", "", text[text.index("{", i) + 1:text.index("};", i)])
+    return [int(x, 0) for x in re.findall(r"-?0x[0-9a-fA-F]+|-?\d+", body)]
+
+
+def c_floats(path: Path, start: str) -> list[float]:
+    text = path.read_text(encoding="utf-8")
+    i = text.index(start)
+    body = re.sub(r"//[^\n]*", "", text[text.index("{", i) + 1:text.index("};", i)])
+    return [float(x) for x in re.findall(r"-?\d+\.\d+", body)]
+
+
+def decode_word_bank(data: list[int], luts: dict) -> tuple[list[list[int]], list[int]]:
+    """LPCSpeechSynthWordBank::Load: TMS5220-style bit stream to frames
+    (energy, period, k0..k9) and the first frame of every word."""
+    state = {"pos": 0, "available": 0, "bits": 0}
+
+    def reverse(b: int) -> int:
+        b = ((b >> 4) | (b << 4)) & 0xff
+        b = ((b & 0xcc) >> 2) | ((b & 0x33) << 2)
+        return ((b & 0xaa) >> 1) | ((b & 0x55) << 1)
+
+    def get(n: int) -> int:
+        shift = n
+        if n > state["available"]:
+            state["bits"] = (state["bits"] << state["available"]) & 0xffff
+            shift -= state["available"]
+            state["bits"] |= reverse(data[state["pos"]])
+            state["pos"] += 1
+            state["available"] += 8
+        state["bits"] = (state["bits"] << shift) & 0xffff
+        result = state["bits"] >> 8
+        state["bits"] &= 0xff
+        state["available"] -= n
+        return result
+
+    frames: list[list[int]] = []
+    bounds: list[int] = []
+    while state["pos"] < len(data):
+        bounds.append(len(frames))
+        state["available"] = state["bits"] = 0
+        frame = [0] * 12
+        while True:
+            energy = get(4)
+            if energy == 0:
+                frame[0] = 0
+            elif energy == 0xf:
+                while state["available"]:
+                    get(1)
+                break
+            else:
+                frame[0] = luts["energy"][energy]
+                repeat = get(1)
+                frame[1] = luts["period"][get(6)]
+                if not repeat:
+                    bits = (5, 5, 4, 4) + ((4, 4, 4, 3, 3, 3) if frame[1] else ())
+                    for k, n in enumerate(bits):
+                        frame[2 + k] = luts["k"][k][get(n)]
+            frames.append(list(frame))
+    bounds.append(len(frames))
+    return frames, bounds
+
+
 def read_table(source: str, name: str) -> list[float]:
     match = re.search(rf"^const (?:float|int16_t) {name}\[\] = \{{(.*?)\}};", source, re.S | re.M)
     if not match:
@@ -190,6 +261,38 @@ def main() -> None:
     lines += [f"        fm_sine[{i}] = {v!r};" for i, v in enumerate(sine[:513])]
     for name, values in (("fm_coarse", FM_COARSE), ("fm_ams", FM_AMS), ("fm_pms", FM_PMS), ("fm_cube_root", FM_CUBE_ROOT)):
         lines += [f"        {name}[{i}] = {v!r};" for i, v in enumerate(values)]
+    speech = resources.parent / "dsp/speech"
+    naive = c_numbers(speech / "naive_speech_synth.cc", "NaiveSpeechSynth::phonemes_")
+    sam = c_numbers(speech / "sam_speech_synth.cc", "SAMSpeechSynth::phonemes_[]")
+    sam_amp = c_floats(speech / "sam_speech_synth.cc", "SAMSpeechSynth::formant_amplitude_lut[]")
+    lpc_phonemes = c_numbers(speech / "lpc_speech_synth_phonemes.cc", "LPCSpeechSynthController::phonemes_")
+    excitation = c_numbers(resources, "const int8_t lut_lpc_excitation_pulse[]")
+    controller = speech / "lpc_speech_synth_controller.cc"
+    luts = {"energy": c_numbers(controller, "energy_lut_[16]"), "period": c_numbers(controller, "period_lut_[64]"),
+            "k": [c_numbers(controller, f"k{i}_lut_[") for i in range(10)]}
+    sizes = (len(naive), len(sam), len(sam_amp), len(lpc_phonemes), len(excitation))
+    if sizes != (250, 108, 16, 180, 640):
+        raise SystemExit(f"speech tables: unexpected sizes {sizes}")
+    lines += [f"        speech_naive[{i}] = {v}.0;" for i, v in enumerate(naive)]
+    lines += [f"        speech_sam[{i}] = {v}.0;" for i, v in enumerate(sam)]
+    lines += [f"        speech_sam_amp[{i}] = {v!r};" for i, v in enumerate(sam_amp)]
+    lines += [f"        lpc_phonemes[{i}] = {v}.0;" for i, v in enumerate(lpc_phonemes)]
+    lines += [f"        lpc_excitation[{i}] = {v}.0;" for i, v in enumerate(excitation)]
+    words = speech / "lpc_speech_synth_words.cc"
+    first_frame = 0
+    for bank in range(5):
+        frames, bounds = decode_word_bank(c_numbers(words, f"const uint8_t bank_{bank}[]"), luts)
+        if len(bounds) > SPEECH_MAX_WORDS:
+            raise SystemExit(f"word bank {bank}: {len(bounds) - 1} words")
+        lines.append(f"        lpc_bank_first[{bank}] = {first_frame}.0;")
+        lines.append(f"        lpc_bank_frames[{bank}] = {len(frames)}.0;")
+        lines.append(f"        lpc_bank_words[{bank}] = {len(bounds) - 1}.0;")
+        lines += [f"        lpc_bounds[{bank * SPEECH_MAX_WORDS + i}] = {b}.0;" for i, b in enumerate(bounds)]
+        lines += [f"        lpc_frames[{(first_frame + i) * 12 + j}] = {v}.0;"
+                  for i, frame in enumerate(frames) for j, v in enumerate(frame)]
+        first_frame += len(frames)
+    if first_frame * 12 > LPC_FRAMES_SIZE:
+        raise SystemExit(f"{first_frame} LPC frames do not fit")
     lines.append(END)
 
     nitro = NITRO.read_text(encoding="utf-8")
