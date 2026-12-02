@@ -8,3 +8,4 @@ build/
 maps/
 __pycache__/
 *.pyc
+devices-src/atek-resonator/test/rings_ref

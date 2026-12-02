@@ -93,6 +93,10 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   Sirve para probar devices sin tocar Bitwig: parametros, pistas, clips, render offline y transporte.
   **No cerrar Bitwig con `kill`/SIGTERM para recargar devices:** lo toma como un cuelgue y al arrancar
   abre «Recuperar proyectos» y reabre cada proyecto en otra pestaña (2026-12-02: siete «New 1»).
+  **Para reiniciar: `tools/restart-bitwig.sh`** (guardar antes los proyectos abiertos): sale con
+  Ctrl+Q, relanza por Patchbay con el entorno del Bitwig que corre (o el de un fichero, si esta
+  cerrado) y espera al bridge. Probado el 2026-12-02: arranca
+  limpio con un «New 1» y sin pestañas de recuperacion. Javier autorizo usarlo ese dia.
 - **Panel y cadenas (probado en Bitwig, 2026-11-27):** secciones = `grid_panel_item` anidado con
   `border_style 1` y coordenadas relativas; `brightness 3` sale negro, `0` da fondo de device.
   Cadena anidada = `nested_device_chain_slot` (587) con entradas [audio, notas]; su salida 0 es
@@ -108,6 +112,28 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   `device/adsr` (mini envolvente de Polymer), `device/keytrack`, `device/phase`, `device/power_on`.
 - Primer objetivo: ATEK303 como instrumento nativo. La secuencia vive en el clip: velocidad >= 100
   es accent y notas solapadas son slide (asi lo decide Open303, `rosic_Open303.cpp:193-195`).
+- **Probar el Nitro sin Bitwig:** `tools/nitro2cpp.py <fuente.nitro> <salida.h>` traduce el
+  componente a C++ (miembros, metodos, `init`, `process`, notas y casts `(x).f64`) para correrlo con un
+  driver como `devices-src/atek-resonator/test/nitro_run.cc`. Asi se compara el codigo del device con el
+  port de Python en todas las combinaciones antes de reiniciar Bitwig (2026-12-02, Atek Resonator).
+  Es una ayuda: el `f32` sale como `float` de C++.
+- **Unidades de los parametros** (`unit#296`): 2 dB, 4 Hz, 10 semitonos relativos. Para un tono hay
+  que poner tambien el dominio (comprobado en Bitwig el 2026-12-02): con `domain#294` 0 el valor se
+  pinta como razon (0 st sale `-Inf st`); con domain 6 se pinta bien, y `engine_domain#295` decide que
+  recibe el Nitro: 0 le da la razon de frecuencia (+12 st llega como 2.0), 6 le da semitonos.
+  `shared/oscillator_pitch.py` (DOMAINS) usa (6, 6, 2), comprobado con renders (0, +-12 y +7 st
+  dentro de 0,1 st); ATEK303 y Macro Synth lo heredan en su proximo build.
+- **Varias cadenas en paralelo** (como Multiband FX): cada `nested_device_chain_slot` recibe su audio
+  en la entrada 0 y las notas en la 1, y un segundo `nitro_atom` suma sus salidas (asi lo hace
+  Multiband FX-4 de polarity, `terceros/bitwig-devices/Bitwig-6.1.7`). Los puertos estereo se declaran
+  `audio_inport odd;`. `build.py` de atek-resonator compila varios `.nitro` (lista en
+  `sources.nitro`). Probado el 2026-12-02 con las cadenas Odd y Even de Atek Resonator.
+- **Al probar en un proyecto de prueba, Javier puede estar tocandolo:** un cambio suyo (Voices a 4)
+  parecio un fallo del device. Releer los parametros con `device_parameters` antes de cada render.
+- **Atek Resonator** (`devices-src/atek-resonator/`): Rings como instrumento. `test/` tiene la
+  referencia en C++ (`build_ref.sh`, compila el Rings real de `terceros/`), el port en Python
+  (`rings_port.py`), las comparaciones (`compare.py`, `compare_bitwig.py`, que lee WAV float y mide
+  tambien el espectro, para lo que depende de fases libres o del aleatorio) y `nitro_run.cc`.
 
 ## Editor de paneles
 

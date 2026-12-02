@@ -1,0 +1,19 @@
+// Atek Resonator, output stage: sums the ODD and EVEN chains, as the summing Nitro of polarity's
+// Multiband FX-4 sums its bands. The two inputs come from the nested chains after the resonator.
+
+component atek_resonator_mix
+{
+    audio_inport odd;
+    audio_inport even;
+    audio_outport out;
+
+    process
+    {
+        f32<> a = odd;
+        f32<> b = even;
+        f32<> result = 0.0;
+        result[0] = a[0] + b[0];
+        result[1] = a[1] + b[1];
+        out = result;
+    }
+}

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "projectId": "animatek.atek-resonator",
+  "name": "Atek Resonator",
+  "version": "0.3.0",
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.7", "platform": "linux-x86_64"},
+  "identity": {
+    "uuid": "87570489-91b4-4c95-8bc2-cfd8bef7edf6",
+    "creator": "Animatek",
+    "category": "Synth"
+  },
+  "presentation": {
+    "type": "instrument",
+    "description": "Resonator instrument by Animatek, after Rings by Emilie Gillet (Mutable Instruments, MIT). Six models: modal resonator, sympathetic strings, inharmonic string, FM voice, quantized sympathetic strings (chords) and string with reverb, struck by an internal exciter on each note. Polyphony 1 to 4, with the ODD and EVEN outputs in their own FX chains a stereo width control, and Atek Macro Synth's pitch row: ratio, semitones, Hertz detune and stereo detune.",
+    "tags": "resonator modal string sympathetic physical modelling fm reverb animatek"
+  },
+  "sources": {"nitro": ["atek_resonator.nitro", "atek_resonator_mix.nitro"]},
+  "output": {
+    "path": "build/linux-6.1.7/Atek Resonator.bwdevice",
+    "libraryPath": "Atek Resonator.bwdevice"
+  }
+}

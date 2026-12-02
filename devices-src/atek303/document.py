@@ -120,11 +120,13 @@ def common_atom_fields(name, ident):
     }
 
 
-def decimal_atom(name, ident, default, minimum=0.0, maximum=1.0, *, unit=0):
+def decimal_atom(name, ident, default, minimum=0.0, maximum=1.0, *, unit=0, domain=(0, 0, 0)):
+    """domain: (domain, engine_domain, value_origin). With domain 0 Bitwig shows a semitone unit as
+    12*log2(value), so 0 st reads -inf; pitch parameters use (6, 6, 2): see OscillatorPitch.DOMAINS."""
     value_type = obj(123, "decimal_value_type", {
         "min#292": v("Double", minimum), "max#293": v("Double", maximum),
-        "default_value#891": v("Double", default), "domain#294": v("Byte", 0),
-        "engine_domain#295": v("Byte", 0), "value_origin#3014": v("Byte", 0),
+        "default_value#891": v("Double", default), "domain#294": v("Byte", domain[0]),
+        "engine_domain#295": v("Byte", domain[1]), "value_origin#3014": v("Byte", domain[2]),
         "pixel_step_size#1988": v("Double", -1.0), "unit#296": v("Byte", unit),
         "#297": v("Byte", 2), "parameter_smoothing#4433": v("Bool", True),
         "allow_automation_curves#4434": v("Bool", True),
@@ -180,7 +182,8 @@ def make_atom(spec):
     if kind == "bool":
         return boolean_atom(name, ident, default)
     unit = PARAMETER_UNITS.get(ident, (0, ""))[0]
-    return decimal_atom(name, ident, default, *spec[6:8], unit=unit)
+    domain = OscillatorPitch.DOMAINS.get(ident, (0, 0, 0))
+    return decimal_atom(name, ident, default, *spec[6:8], unit=unit, domain=domain)
 
 
 # ---- Nitro port descriptors -----------------------------------------------------------------
@@ -414,10 +417,11 @@ def drawing_shader(source, color):
     return f"const half3 curveColor = half3({rgb});{separator}{rest}"
 
 
-def main_panel(layout, ref_of, note_fx_ref, fx_ref, drawing_refs, mod_ref=None):
-    """The panel, from layout.json (edited with tools/panel_editor.py)."""
+def main_panel(layout, ref_of, note_fx_ref, fx_ref, drawing_refs, mod_ref=None, extra_chains=None):
+    """The panel, from layout.json (edited with tools/panel_editor.py). extra_chains: more nested
+    chains by identifier, for layout items of type "chain"."""
     specs = {spec[2]: spec for spec in PARAMETERS}
-    chains = {"NOTE_FX": note_fx_ref, "FX": fx_ref}
+    chains = {"NOTE_FX": note_fx_ref, "FX": fx_ref, **(extra_chains or {})}
 
     def build(it):
         kind, x, y = it["type"], it["x"], it["y"]
