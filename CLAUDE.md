@@ -238,3 +238,7 @@ hasta que funcione. Si aun asi Bitwig no arranca: el error esta en `~/.BitwigStu
 
 - **Nunca** entra en Git nada de Bitwig: ni `bitwig.jar`, ni clases descompiladas, ni mapas.
 - Patchbay no es de Bitwig GmbH; nada de lo que se publique puede parecer oficial.
+- **Scripts ejecutables: marcarlos a mano en Git.** `/mnt/SPEED` es NTFS (`fuseblk`): todo aparece
+  ejecutable y el repo lleva `core.fileMode=false`, asi que Git guarda los scripts como `100644` y en una
+  copia limpia dan `Permission denied` (revision de Codex, #6). Al anadir un script con `#!`:
+  `git update-index --chmod=+x <ruta>` antes del commit. Comprobar: `git ls-files -s | grep ^100755`.
