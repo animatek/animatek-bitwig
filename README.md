@@ -27,17 +27,19 @@ Copy the theme's folder (for example `themes/animatek`) into the `components/` f
 | [ATEK303](devices/ATEK303.bwdevice) | Instrument | Monophonic acid bass synth with velocity accents and slide on overlapping notes. |
 | [ATEK303 Accent Env](devices/ATEK303%20Accent%20Env.bwmodule) (AD303) | Grid module | The ATEK303 filter envelope for The Grid: attack, decay and a 303 accent whose sweep adds on top of the envelope, as in Open303. Gate pre-cord like Bitwig's own envelopes, Accent CV input, a stereo VCA, a separate accent sweep output and a modulation arrow. The display draws a normal note in green and an accented one in white, with a dot that follows the note playing. |
 
-Both are previews built for Bitwig Studio 6.1.7 on Linux. They require Patchbay's **Framework: Nitro Devices**.
+| [Atek Macro Synth](devices/Atek%20Macro%20Synth.bwdevice) | Instrument | Macro oscillator after Mutable Instruments' Plaits, with all 24 of its engines: virtual analog (with and without filter), waveshaping, FM, phase distortion, six-operator FM (three banks of DX7 patches), wave terrain, string machine, chiptune, additive, grain, wavetable, chords, speech, swarm, noise, particle, string, modal, bass drum, snare and hi-hat. Internal decay envelope with attenuverters on pitch, timbre and morph, the low-pass gate, an AUX crossfade and stereo detune. Each engine has its own icon on the panel. |
+
+All are previews built for Bitwig Studio 6.1.7 on Linux. They require Patchbay's **Framework: Nitro Devices**.
 
 ### Install with Patchbay Launcher
 
 1. In **Sources → Active**, add `animatek/animatek-bitwig` as a **Devices** source with the folder `devices`. If you already added the repository for the theme, add a second entry for Devices.
-2. With Bitwig closed, open **Devices**, refresh the list, tick **ATEK303** and/or **ATEK303 Accent Env**, and click **Download ticked**.
-3. Start Bitwig 6.1.7 from Patchbay. Search for **ATEK303** in Bitwig's device browser; **ATEK303 Accent Env** is in The Grid's module browser, under Envelope.
+2. With Bitwig closed, open **Devices**, refresh the list, tick **ATEK303**, **Atek Macro Synth** and/or **ATEK303 Accent Env**, and click **Download ticked**.
+3. Start Bitwig 6.1.7 from Patchbay. Search for **ATEK303** or **Atek Macro Synth** in Bitwig's device browser; **ATEK303 Accent Env** is in The Grid's module browser, under Envelope.
 
 ### Install by hand
 
-Download [ATEK303.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303.bwdevice) or [ATEK303 Accent Env.bwmodule](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303%20Accent%20Env.bwmodule) into a folder listed in Patchbay's **Tools → Device Folders**. Start Bitwig from Patchbay.
+Download [ATEK303.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303.bwdevice), [Atek Macro Synth.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/Atek%20Macro%20Synth.bwdevice) or [ATEK303 Accent Env.bwmodule](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303%20Accent%20Env.bwmodule) into a folder listed in Patchbay's **Tools → Device Folders**. Start Bitwig from Patchbay.
 
 ### Updating a Grid module
 
@@ -57,6 +59,10 @@ To rebuild ATEK303, use the toolchain described in [CLAUDE.md](CLAUDE.md) and ru
 
 To rebuild ATEK303 Accent Env, run `python devices-src/atek303-accent-env/build.py`; the output is `build/devices/ATEK303 Accent Env.bwmodule`. `--lab` builds a copy with its own UUID for trying new parts without touching existing projects. Its panel can be edited with `tools/panel-editor.sh devices-src/atek303-accent-env`.
 
+To rebuild Atek Macro Synth, run `python devices-src/atek-macro/build.py`; the output is `build/devices/Atek Macro Synth.bwdevice`. Its lookup tables, DX7 patches and speech word banks are written into the Nitro source by `devices-src/atek-macro/gen_tables.py` from a local clone of [pichenettes/eurorack](https://github.com/pichenettes/eurorack). `tools/nitro-check.sh <file.nitro>` runs Bitwig's semantic check without opening Bitwig.
+
 ## License
 
 [MIT](LICENSE)
+
+Atek Macro Synth is a port of Plaits by Emilie Gillet (Mutable Instruments), used under the MIT license; see [devices-src/atek-macro/LICENSE-Plaits.txt](devices-src/atek-macro/LICENSE-Plaits.txt). It is not affiliated with or endorsed by Mutable Instruments. Its icons are our own drawings.
