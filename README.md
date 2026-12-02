@@ -35,7 +35,9 @@ The Grid stores a copy of the module in each project. To update an existing patc
 - **Resonator models.** Both versions offer modal resonator, sympathetic strings, inharmonic string, FM voice, chords (quantized sympathetic strings) and string with reverb. **Width** blends from the ODD/EVEN stereo split to mono.
 - **Resonator FX strum.** Choose **Input** to trigger the resonator from audio onsets and set its pitch with **Frequency**. Choose **Notes** after an instrument to trigger the resonator and set its pitch from incoming notes. Use **Mix** to blend the effect with the input.
 
-## Experimental mod
+## Experimental mods
+
+[Grid: Module Search](mods/grid-module-search) opens a search popup over The Grid: type, pick a module and it lands in the cell under the mouse. Source only for now; `python3 mods/grid-module-search/build.py` builds and installs it in Patchbay (Bitwig 6.1.7, Linux).
 
 [Panel Modulation Colors](mods/panel-modulation-colors) applies the color selected in the panel editor to a tagged modulation arrow. It is available as source. Its [build script](mods/panel-modulation-colors/build.sh) uses Bitwig Studio 6.1.7 and the Patchbay modkit.
 

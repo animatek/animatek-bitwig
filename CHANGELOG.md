@@ -6,6 +6,10 @@ Add user-visible changes under **Unreleased** as they land. When publishing an u
 
 ## Unreleased
 
+### Added
+
+- **Grid: Module Search 0.1.0** (mod, source only) — A key over The Grid opens a small module browser in the style of Bitwig's: a search field, the Grid's categories on the left with how many modules match, the modules on the right. It opens empty; type or pick a category. Up/Down choose, Enter or a double-click inserts the module in the cell under the mouse. Undo is Bitwig's own. Bound only on the Grid editor; Enter as its key needs the Shortcuts: Share a Key mod.
+
 ## 2026-12-02
 
 ### Added

@@ -167,6 +167,35 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   (`devices-src/atek-resonator-fx/`) compila el mismo Nitro con `fx_device = true` y el documento del
   instrumento con `fx=True`.
 
+## Mods propios (Java, modkit)
+
+`mods/<id>/build.py` (o `build.sh`) compila contra el compile jar de la 6.1.7, pasa `bml-modkit finish`,
+genera el `mod.json` (hooks + `opens`) y lo instala en `installs/<BML>/mods/<id>` activandolo en
+`~/.config/bml/enabled-mods.properties`. En Linux no hay `prepare-mod`: la prueba es arrancar Bitwig
+(`PREPARE_OK` en `/tmp/bitwig-restart.log`). `MOD.log` sale en `~/.BitwigStudio/log/BitwigStudio.log`.
+
+- **Reutilizar codigo de los mods de shaboogen** (escritos en nombres de 6.1.4 Windows): la tabla
+  `maps/linux-6.1.7-map1/remap/windows-6.1.4__linux-6.1.7.tsv.gz` traduce clases (`C`), metodos (`M`)
+  y campos (`F`). Ayudantes en `build/gridsearch-re/tr.py` y `trm.py` (fuera de Git).
+- **Grid: Module Search** (`mods/grid-module-search/`, 2026-12-02, probado en Bitwig): lienzo del Grid
+  = `MOm` (dentro del editor `KSR.ymo`); catalogo = `MOm.Heb` (`wV`) `.ymo().getValue()`, lista de `uU`
+  (`tWW()` nombre, `beI()` categoria, `dvk()` archivo); insertar = `MOm.QDQ().beI(ruta, x, y, null)`
+  (lo mismo que el menu Insert, con Undo); celda = `floor(grid.sCA((long) xLocal, fph.beI))`.
+  Raton: `dqz.beI(dwe, x, y, ...)` es el puntero movido, en coordenadas de ventana; `widget.kKc()` es la
+  posicion del widget en esa ventana (`MgQ()` x, `Anf()` y). `dwF.f_(DD)` NO es el hover (es el tooltip).
+  Teclas: `dqz.beI(eqs)` (ENTRY, no consume); `eqv.jOe` Enter, `EQo` Arriba, `vYz` Abajo.
+  Popup = `dvv` (modal, sin botones: `Bqd(false)`, `Ml2(false)`) + `eey` (campo) + `edI`/`eeo` (texto y
+  cambios) + `BrowserView`, un `dwF` pintado a mano como el de Mix Map (`beI(ijY)` pinta, `Gef(eqx,DD,eqw,int)`
+  da el gesto del clic; colores del tema con `jo_().Q1().beI("Grey 2")`). Un `dwF` propio mide 0x0 si no se
+  sobrescriben `iK_()`, `mO_()` y `nm_()` (publicos) con su tamano, y hay que llamar a `K_()`. El popup suelto
+  `dMh` (el de notification-history) se abria (`vTn()` true) pero no pintaba nada desde la tecla: usar `dvv`.
+  Enter en el campo no pulsa OK (lo captura el gancho de teclas).
+- **`build.py` con tubería (`| tail`) esconde un fallo de javac** y deja instalado el jar anterior: mirar el
+  codigo de salida o la hora del `helper.jar` instalado antes de culpar al codigo.
+- **Enter ya es de Bitwig** (OK, Confirmar texto...): «Reasignar» se lo quitaria. Para compartirlo,
+  el mod «Shortcuts: Share a Key» del Launcher. En las pruebas quedo Alt+Enter en el keymap
+  «My version» de Javier.
+
 ## Editor de paneles
 
 `tools/panel-editor.sh [devices-src/<device>]` abre en el navegador (`http://127.0.0.1:4310`,

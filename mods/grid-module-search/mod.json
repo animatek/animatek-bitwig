@@ -1,0 +1,31 @@
+{
+  "manifest_version": 2,
+  "mod": {
+    "id": "grid-module-search",
+    "name": "Grid: Module Search",
+    "area": "Grid",
+    "version": "0.1.0",
+    "author": "Animatek",
+    "description": "A key over The Grid opens a search popup: type to filter the modules and insert one where the mouse is, as in Reaktor or Animatek NME.",
+    "documentation": "readme"
+  },
+  "built_against": {
+    "bitwig_version": "6.1.7",
+    "platform": "linux",
+    "architecture": "x64"
+  },
+  "requires": [
+    { "id": "action-menu-composition-framework", "min_version": "0.8.0-dev.1" }
+  ],
+  "registrations": [
+    {
+      "id": "actions",
+      "consumer": "action-menu-composition-framework",
+      "descriptor": "actions.properties",
+      "jar": "helper.jar"
+    }
+  ],
+  "resources": {
+    "readme": { "kind": "file", "path": "README.md", "media_type": "text/markdown" }
+  }
+}
