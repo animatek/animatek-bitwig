@@ -1,78 +1,66 @@
 # Animatek for Bitwig
 
-Themes, devices and mods for [Bitwig Studio](https://www.bitwig.com) by [Animatek](https://animatek.net), made for [Patchbay](https://github.com/shaboogen-dev/Patchbay), the mod loader, and installable with [Patchbay Launcher](https://github.com/arius77R/patchbay-launcher).
+Instruments, audio effects, Grid modules and a theme for Bitwig Studio by Animatek. The downloads are previews for **Bitwig Studio 6.1.7 on Linux (x86-64)** and load through Patchbay. [Animatek](https://animatek.net) · [Bitwig Studio](https://www.bitwig.com) · [Patchbay](https://github.com/shaboogen-dev/Patchbay) · [Changelog](CHANGELOG.md)
 
-> Unofficial. Not made by or affiliated with Bitwig GmbH, the authors of Patchbay or Patchbay Launcher. Bitwig and Bitwig Studio are trademarks of Bitwig GmbH.
+## Downloads
 
-## Themes
+| Download | Version | Type | What it does |
+|---|---|---|---|
+| [ATEK303](devices/ATEK303.bwdevice) | 0.6.0 | Instrument | Monophonic acid bass synth with a modelled diode-ladder filter. Notes at MIDI velocity 100 or above trigger accents. Overlapping notes slide. |
+| [Atek Macro Synth](devices/Atek%20Macro%20Synth.bwdevice) | 0.11.0 | Instrument | All 24 Plaits engines, including wavetable, speech, percussion and six-operator FM with three DX7 patch banks. Each engine has a panel icon. Includes an internal decay envelope, low-pass gate, AUX crossfade and stereo detune. |
+| [Atek Resonator](devices/Atek%20Resonator.bwdevice) | 0.4.1 | Instrument | Note-triggered resonator based on Rings. It has six models, one to four voices, separate ODD and EVEN FX chains and a width control. |
+| [Atek Resonator FX](devices/Atek%20Resonator%20FX.bwdevice) | 0.1.0 | Audio effect | Uses incoming audio to excite the same six models as the instrument. Includes the ODD and EVEN FX chains, width and a dry/wet mix. |
+| [ATEK303 Accent Env (AD303)](devices/ATEK303%20Accent%20Env.bwmodule) | 0.5.1 | Grid module | 303-style attack/decay envelope with a Gate pre-cord, Accent CV, a stereo VCA and a separate accent sweep output. The display shows normal notes in green and accented notes in white. |
+| [Animatek](themes/animatek) | 0.1.0 | Theme | Slate greys, Animatek blue, amber modulation and automation, a cyan transport display and a steel-blue Hitech meter. |
 
-| Theme | What it looks like |
+## Install with Patchbay Launcher
+
+1. Close Bitwig and the Patchbay window. In **Sources → Active** in [Patchbay Launcher](https://github.com/arius77R/patchbay-launcher), add `animatek/animatek-bitwig`. Choose **Devices** with folder `devices`, or **Themes** with folder `themes`. Add one entry for each if you want both.
+2. In **Devices**, refresh the list, tick the downloads you want and click **Download ticked**. Devices and Grid modules require Patchbay's **Framework: Nitro Devices**.
+3. For the theme, open **Themes**, install **Animatek** and click **Use this theme**. The launcher enables **Framework: Themes** when you select it.
+4. Click **Start Patchbay**, then **Load** in Patchbay. Instruments and effects appear in Bitwig's device browser. Accent Env appears under **Envelope** in The Grid's module browser.
+
+### Install by hand
+
+- **Devices and Grid modules.** Download the files from the table using GitHub's raw download button. Register their folder in Patchbay under **Tools → Device Folders**, enable **Framework: Nitro Devices** and start Bitwig from Patchbay.
+- **Theme.** Copy the [`themes/animatek`](themes/animatek) folder into the `components/` folder of your Patchbay installation. Select **Animatek** under **Framework: Themes** and start Bitwig from Patchbay.
+
+### Update Accent Env in an existing project
+
+The Grid stores a copy of the module in each project. To update an existing patch, note the module's settings and connections, remove it, then insert a fresh copy and restore them.
+
+## Device controls
+
+- **Pitch.** The instruments and Resonator FX share independently adjustable numerator and denominator fields for **Ratio**, **Pitch Offset** in semitones, **Detune** in Hz and **Stereo Detune**. With a zero numerator, only the Hz detune contributes to the pitch. Projects saved with the previous ratio selector open with **Ratio** set to `1:1`.
+- **Resonator models.** Both versions offer modal resonator, sympathetic strings, inharmonic string, FM voice, chords (quantized sympathetic strings) and string with reverb. **Width** blends from the ODD/EVEN stereo split to mono.
+- **Resonator FX strum.** Choose **Input** to trigger the resonator from audio onsets and set its pitch with **Frequency**. Choose **Notes** after an instrument to trigger the resonator and set its pitch from incoming notes. Use **Mix** to blend the effect with the input.
+
+## Experimental mod
+
+[Panel Modulation Colors](mods/panel-modulation-colors) applies the color selected in the panel editor to a tagged modulation arrow. It is available as source. Its [build script](mods/panel-modulation-colors/build.sh) uses Bitwig Studio 6.1.7 and the Patchbay modkit.
+
+## Build from source
+
+Set up the Nitro toolchain described in [CLAUDE.md](CLAUDE.md) first. Run these commands from the repository root with the toolchain's Python.
+
+| Device | Build command |
 |---|---|
-| [`animatek`](themes/animatek) | Slate greys, Animatek blue `#2C7FFF` as the accent, amber `#FD9A00` for modulation and automation, cyan `#22D3EE` on the transport display. The palette of animatek.net and of the Animatek VCV Rack modules. |
+| ATEK303 | `python devices-src/atek303/build.py` |
+| Atek Macro Synth | `python devices-src/atek-macro/build.py` |
+| Atek Resonator | `python devices-src/atek-resonator/build.py` |
+| Atek Resonator FX | `python devices-src/atek-resonator-fx/build.py` |
+| ATEK303 Accent Env | `python devices-src/atek303-accent-env/build.py` |
 
-Themes need Patchbay's **Framework: Themes**. Tested on Bitwig Studio 6.1.7 (Linux).
+The commands place test builds in `build/devices/`. For a `.bwdevice` build, pass `--no-install` to skip copying the result there. Its build output remains in the device's `build/linux-6.1.7/` folder. For Accent Env, use `--output` to choose another path or `--lab` to build a separate copy with its own UUID.
 
-### Install with Patchbay Launcher
+- **Device panels.** Run `tools/panel-editor.sh devices-src/<device-folder>` to edit the device's `layout.json`.
+- **Nitro.** Run `tools/nitro-check.sh <file.nitro>` for Bitwig's semantic check without opening the app. The Resonator and Resonator FX share their DSP source and [Rings comparison tools](devices-src/atek-resonator/test).
+- **Theme.** Edit [`themes/animatek/generar.py`](themes/animatek/generar.py) and run it with Python to regenerate `animatek.bte`. Use `themes/animatek/instalar.sh` to regenerate the file and install it into the active Patchbay setup.
 
-In **Sources**, add this repository (`animatek/animatek-bitwig`) as a **Themes** source with the folder `themes`. The themes then appear under **Themes**: install one, choose **Use this theme** with Patchbay closed and start Bitwig from Patchbay.
-
-### Install by hand
-
-Copy the theme's folder (for example `themes/animatek`) into the `components/` folder of your Patchbay install, select it under **Framework: Themes** in Patchbay and start Bitwig from Patchbay.
-
-## Devices
-
-| Device | Type | What it does |
-|---|---|---|
-| [ATEK303](devices/ATEK303.bwdevice) | Instrument | Monophonic acid bass synth with velocity accents and slide on overlapping notes. |
-| [ATEK303 Accent Env](devices/ATEK303%20Accent%20Env.bwmodule) (AD303) | Grid module | The ATEK303 filter envelope for The Grid: attack, decay and a 303 accent whose sweep adds on top of the envelope, as in Open303. Gate pre-cord like Bitwig's own envelopes, Accent CV input, a stereo VCA, a separate accent sweep output and a modulation arrow. The display draws a normal note in green and an accented one in white, with a dot that follows the note playing. |
-
-| [Atek Macro Synth](devices/Atek%20Macro%20Synth.bwdevice) | Instrument | Macro oscillator after Mutable Instruments' Plaits, with all 24 of its engines: virtual analog (with and without filter), waveshaping, FM, phase distortion, six-operator FM (three banks of DX7 patches), wave terrain, string machine, chiptune, additive, grain, wavetable, chords, speech, swarm, noise, particle, string, modal, bass drum, snare and hi-hat. Internal decay envelope with attenuverters on pitch, timbre and morph, the low-pass gate, an AUX crossfade and stereo detune. Each engine has its own icon on the panel. |
-| [Atek Resonator](devices/Atek%20Resonator.bwdevice) | Instrument | Resonator after Mutable Instruments' Rings, struck by its internal exciter on each note: modal resonator, sympathetic strings, inharmonic string, FM voice, chords (quantized sympathetic strings) and string with reverb, with 1 to 4 voices. Its two outputs, ODD and EVEN, each have their own effect chain, as the bands of Multiband FX; Width goes from Rings' left/right split to mono. The pitch row of Atek Macro Synth, with stereo detune as a second resonator for the right side. |
-| [Atek Resonator FX](devices/Atek%20Resonator%20FX.bwdevice) | Audio effect | Atek Resonator as an effect, as Rings with its IN patched: the incoming audio excites the six models. With Strum on **Input** the onsets of the audio strum it and **Frequency** sets the pitch (an audio track); with Strum on **Notes** each note strums and sets the pitch (after an instrument). Dry/wet **Mix**, and the same voices, ODD and EVEN chains, width and pitch row as the instrument. |
-
-ATEK303, Atek Macro Synth, Atek Resonator and Atek Resonator FX share a pitch row: **Ratio** as two numbers, numerator and denominator, each dragged on its own as in Bitwig's own devices (the pitch is scaled by their ratio; `0:x` leaves only the Hz detune), **Pitch Offset** in semitones, **Detune** in Hz and **Stereo Detune**. Projects saved with an earlier version open with the ratio back at 1:1.
-
-All are previews built for Bitwig Studio 6.1.7 on Linux. They require Patchbay's **Framework: Nitro Devices**.
-
-### Install with Patchbay Launcher
-
-1. In **Sources → Active**, add `animatek/animatek-bitwig` as a **Devices** source with the folder `devices`. If you already added the repository for the theme, add a second entry for Devices.
-2. With Bitwig closed, open **Devices**, refresh the list, tick **ATEK303**, **Atek Macro Synth**, **Atek Resonator**, **Atek Resonator FX** and/or **ATEK303 Accent Env**, and click **Download ticked**.
-3. Start Bitwig 6.1.7 from Patchbay. Search for **ATEK303**, **Atek Macro Synth**, **Atek Resonator** or **Atek Resonator FX** in Bitwig's device browser; **ATEK303 Accent Env** is in The Grid's module browser, under Envelope.
-
-### Install by hand
-
-Download [ATEK303.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303.bwdevice), [Atek Macro Synth.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/Atek%20Macro%20Synth.bwdevice), [Atek Resonator.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/Atek%20Resonator.bwdevice), [Atek Resonator FX.bwdevice](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/Atek%20Resonator%20FX.bwdevice) or [ATEK303 Accent Env.bwmodule](https://raw.githubusercontent.com/animatek/animatek-bitwig/main/devices/ATEK303%20Accent%20Env.bwmodule) into a folder listed in Patchbay's **Tools → Device Folders**. Start Bitwig from Patchbay.
-
-### Updating a Grid module
-
-The Grid copies a module into your project when you insert it. After updating ATEK303 Accent Env, delete it from your Grid patch and insert it again to get the new version.
-
-## Mods
-
-| Mod | State | What it does |
-|---|---|---|
-| [`panel-modulation-colors`](mods/panel-modulation-colors) | Source only, experimental | Applies the colour chosen in our panel editor to a tagged native modulation arrow. Not packaged yet; build it with its `build.sh` against Bitwig 6.1.7 and Patchbay's modkit. |
-
-## For contributors
-
-Each theme's `.bte` is generated: edit its `generar.py` and run `./instalar.sh`, which writes the `.bte` and copies the theme into the active Patchbay of Patchbay Launcher. Nothing from Bitwig (its jar, decompiled code or Patchbay's maps) goes into this repository.
-
-To rebuild ATEK303, use the toolchain described in [CLAUDE.md](CLAUDE.md) and run `python devices-src/atek303/build.py --no-install`. The output is `devices-src/atek303/build/linux-6.1.7/ATEK303.bwdevice`. Copy the verified build into `devices/` when updating the Launcher catalogue.
-
-To rebuild ATEK303 Accent Env, run `python devices-src/atek303-accent-env/build.py`; the output is `build/devices/ATEK303 Accent Env.bwmodule`. `--lab` builds a copy with its own UUID for trying new parts without touching existing projects. Its panel can be edited with `tools/panel-editor.sh devices-src/atek303-accent-env`.
-
-To rebuild Atek Macro Synth, run `python devices-src/atek-macro/build.py`; the output is `build/devices/Atek Macro Synth.bwdevice`. Its lookup tables, DX7 patches and speech word banks are written into the Nitro source by `devices-src/atek-macro/gen_tables.py` from a local clone of [pichenettes/eurorack](https://github.com/pichenettes/eurorack). `tools/nitro-check.sh <file.nitro>` runs Bitwig's semantic check without opening Bitwig.
-
-To rebuild Atek Resonator, run `python devices-src/atek-resonator/build.py`; the output is `build/devices/Atek Resonator.bwdevice`. It compiles two Nitro sources, the resonator and the mixer that sums the ODD and EVEN chains. `devices-src/atek-resonator/test/` holds how it was checked: `build_ref.sh` builds the real Rings code from a local clone of pichenettes/eurorack, `rings_port.py` is the same DSP in Python, and `nitro_run.cc` runs the device's own Nitro outside Bitwig once `tools/nitro2cpp.py` has translated it to C++. `tools/restart-bitwig.sh` quits Bitwig (Ctrl+Q) and starts it again through Patchbay, to load rebuilt devices.
-
-To rebuild Atek Resonator FX, run `python devices-src/atek-resonator-fx/build.py`. It compiles the instrument's Nitro with `fx_device = true` and keeps the blocks marked `FX ONLY`, which the instrument's build leaves out. Its tests are the instrument's, with `RINGS_INPUT` (audio into IN), `RINGS_MODE` and `RINGS_TRANSPOSE`; `test/make_input.py` writes the test signal.
+Copy verified device builds into [`devices/`](devices) for distribution. Record user-visible changes under **Unreleased** in the [changelog](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE)
+This project is released under the [MIT license](LICENSE). Atek Macro Synth ports Plaits and the Resonator devices port Rings, both by Emilie Gillet of Mutable Instruments. See the [Plaits license](devices-src/atek-macro/LICENSE-Plaits.txt) and the [Rings license](devices-src/atek-resonator/LICENSE-Rings.txt).
 
-Atek Macro Synth is a port of Plaits by Emilie Gillet (Mutable Instruments), used under the MIT license; see [devices-src/atek-macro/LICENSE-Plaits.txt](devices-src/atek-macro/LICENSE-Plaits.txt). It is not affiliated with or endorsed by Mutable Instruments. Its icons are our own drawings.
-
-Atek Resonator and Atek Resonator FX are a port of Rings by Emilie Gillet (Mutable Instruments), used under the MIT license; see [devices-src/atek-resonator/LICENSE-Rings.txt](devices-src/atek-resonator/LICENSE-Rings.txt). It is not affiliated with or endorsed by Mutable Instruments.
+This is an independent project. Bitwig and Bitwig Studio are trademarks of Bitwig GmbH.

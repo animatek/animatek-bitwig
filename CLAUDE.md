@@ -8,7 +8,10 @@ Empezado el 2026-11-27. Todo es beta: Patchbay no ha llegado a la 1.0.
 fuente sin login: los temas con la carpeta `themes`, los devices con `devices`. Todo lo que
 se publica va en ingles (README, nombres de carpeta); este CLAUDE.md sigue en español.
 
-## Changelog compartido
+## Changelogs
+
+Apunta los cambios visibles para el usuario en `Unreleased` de [CHANGELOG.md](CHANGELOG.md).
+Al publicar, mueve las entradas correspondientes a la fecha de publicación con el producto y la versión.
 
 Al terminar algo relevante: `cambios apuntar "Bitwig-Mods" "<que cambio, verificacion, commit>" -a <agente>`.
 Nunca editar `/mnt/SPEED/CODE/CHANGELOG.md` a mano.

@@ -1,6 +1,6 @@
 # Candidatos a portar a Bitwig (Mutable Instruments)
 
-Lista de trabajo, 2026-12-01. Todo sale de https://github.com/pichenettes/eurorack (clon en
+Lista de trabajo, actualizada el 2026-12-02. Todo sale de https://github.com/pichenettes/eurorack (clon en
 `terceros/eurorack`, fuera de Git). Licencia del codigo: **MIT** salvo donde se dice. Los graficos
 de los paneles **no** se pueden usar (en VCV van "con permiso" de Emilie Gillet): iconos propios.
 El nombre del modulo original tampoco va en el device; se cita a Emilie y la licencia MIT.
@@ -10,8 +10,8 @@ prueba en Bitwig por el Agent Bridge (render + espectro + CPU).
 
 | Modulo | Que es | Forma en Bitwig | Dificultad | Notas |
 |---|---|---|---|---|
-| **Plaits** | Oscilador macro | Instrumento (**Atek Macro Synth**) | — | Hecho: los 24 motores (0.10.0, publicado el 02/12). |
-| **Rings** | Resonador (modal, cuerda simpatica, FM) | Instrumento (**Atek Resonator**) y luego efecto | Media | Instrumento 0.4.0 publicado el 02/12 (`devices-src/atek-resonator`): 6 modelos, polifonia 1-4, excitador interno, cadenas Odd/Even, Width y la fila de tono de Macro Synth. Efecto **Atek Resonator FX** 0.1.0 hecho el 02/12 (`devices-src/atek-resonator-fx`, sin publicar): IN conectado, golpea el detector de ataques o las notas, Frequency y Mix. El modal y la cuerda de Plaits no servian tal cual (Rings tiene 64 modos y otra cuerda): port propio. Falta el easter egg (String Synth). |
+| **Plaits** | Oscilador macro | Instrumento (**Atek Macro Synth**) | — | Publicado el 02/12. La versión 0.11.0 incluye los 24 motores con sus iconos y la nueva fila de tono. |
+| **Rings** | Resonador (modal, cuerda simpática, FM) | Instrumento (**Atek Resonator**) y efecto (**Atek Resonator FX**) | Media | Versiones 0.4.1 y 0.1.0 publicadas el 02/12. Ambos tienen 6 modelos, 1–4 voces, cadenas Odd/Even y Width. El instrumento usa un excitador interno. En el efecto, el audio entrante excita el resonador y los ataques o las notas lo disparan. Queda pendiente el modo oculto String Synth. |
 | **Clouds** | Granular de textura (+ pitch shifter, looping delay, espectral) | Efecto de audio | Media-alta | Necesita un buffer de ~1-2 s: probar antes cuanto aguanta un array de Nitro (16 K ya va). |
 | **Beads** | Sucesor de Clouds (granular + delay + reverb) | Efecto de audio | Alta | Mas codigo y calidad de buffer variable; despues de Clouds. |
 | **Elements** | Voz modal completa (arco, soplido, golpe + resonador + reverb) | Instrumento | Media-alta | Reutiliza el resonador. |
@@ -39,7 +39,7 @@ prueba en Bitwig por el Agent Bridge (render + espectro + CPU).
 
 ## Prioridad propuesta
 
-1. Terminar Atek Macro Synth (motores restantes, iconos propios por motor, polifonia).
-2. **Rings** (aprovecha lo hecho) y **Clouds** (el mas pedido; antes, la prueba del buffer).
+1. Polifonía de Atek Macro Synth.
+2. **Clouds**, después de probar la capacidad del búfer.
 3. **Marbles** y **Grids**, si la prueba de emitir notas desde Nitro sale bien.
 4. **Warps**, **Elements**, **Tides 2**, **Stages**.
