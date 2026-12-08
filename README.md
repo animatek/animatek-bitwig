@@ -37,7 +37,7 @@ The Grid stores a copy of the module in each project. To update an existing patc
 
 ## Experimental mods
 
-[Grid: Module Search](mods/grid-module-search) opens a search popup over The Grid: type, pick a module and it lands in the cell under the mouse. Source only for now; `python3 mods/grid-module-search/build.py` builds and installs it in Patchbay (Bitwig 6.1.7, Linux).
+[Grid: Module Search](mods/grid-module-search) opens a search popup over The Grid: type, pick a module and it lands in the cell under the mouse. Download `grid-module-search-0.1.0.zip` from [Releases](https://github.com/animatek/animatek-bitwig/releases) and add it in Patchbay with **Mods → Add Mod…** (Bitwig 6.1.7, Linux). It needs **Framework: Actions and Menus** 0.8.0-dev.1 or later. To build from source, run `python3 mods/grid-module-search/build.py`.
 
 [Panel Modulation Colors](mods/panel-modulation-colors) applies the color selected in the panel editor to a tagged modulation arrow. It is available as source. Its [build script](mods/panel-modulation-colors/build.sh) uses Bitwig Studio 6.1.7 and the Patchbay modkit.
 
