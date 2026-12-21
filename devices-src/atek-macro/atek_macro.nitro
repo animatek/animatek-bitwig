@@ -80667,6 +80667,255 @@ component atek_macro
         out_s2[1] = out_s2[0];
         aux_s1[1] = aux_s1[0];
         aux_s2[1] = aux_s2[0];
+        // The rest of the per-voice state (every engine): voice 1 is the upper half of each array.
+        bds[1] = bds[0];
+        sds[1] = sds[0];
+        for (i32 i = 0; i < 2; ++i)
+            hats[2 + i] = hats[i];
+        for (i32 i = 0; i < 6; ++i)
+            hat_osc[6 + i] = hat_osc[i];
+        noises[1] = noises[0];
+        modal_harmonics_lp[1] = modal_harmonics_lp[0];
+        diffuser_wp[1] = diffuser_wp[0];
+        diffuser_lp[1] = diffuser_lp[0];
+        lfo_y0[1] = lfo_y0[0];
+        lfo_y1[1] = lfo_y1[0];
+        vcf_sub_gain[1] = vcf_sub_gain[0];
+        vcf_cutoff[1] = vcf_cutoff[0];
+        vcf_stage2[1] = vcf_stage2[0];
+        vcf_q[1] = vcf_q[0];
+        vcf_gain[1] = vcf_gain[0];
+        z_cp[1] = z_cp[0];
+        z_dp[1] = z_dp[0];
+        z_fp[1] = z_fp[0];
+        z_next[1] = z_next[0];
+        z_cf[1] = z_cf[0];
+        z_ff[1] = z_ff[0];
+        z_cs[1] = z_cs[0];
+        z_mode[1] = z_mode[0];
+        chord_q[1] = chord_q[0];
+        chord_morph_lp[1] = chord_morph_lp[0];
+        chord_timbre_lp[1] = chord_timbre_lp[0];
+        wt_phase[1] = wt_phase[0];
+        wt_xp[1] = wt_xp[0];
+        wt_yp[1] = wt_yp[0];
+        wt_zp[1] = wt_zp[0];
+        wt_xl[1] = wt_xl[0];
+        wt_yl[1] = wt_yl[0];
+        wt_zl[1] = wt_zl[0];
+        wt_px[1] = wt_px[0];
+        wt_py[1] = wt_py[0];
+        wt_pz[1] = wt_pz[0];
+        wt_pf0[1] = wt_pf0[0];
+        wt_dlp[1] = wt_dlp[0];
+        wt_dprev[1] = wt_dprev[0];
+        tr_offset[1] = tr_offset[0];
+        tr_terrain[1] = tr_terrain[0];
+        tr_x[1] = tr_x[0];
+        tr_y[1] = tr_y[0];
+        tr_eps[1] = tr_eps[0];
+        tr_amp[1] = tr_amp[0];
+        ens_wp[1] = ens_wp[0];
+        ens_p1[1] = ens_p1[0];
+        ens_p2[1] = ens_p2[0];
+        nes_phase[1] = nes_phase[0];
+        nes_step[1] = nes_step[0];
+        nes_asc[1] = nes_asc[0];
+        nes_ns[1] = nes_ns[0];
+        nes_f[1] = nes_f[0];
+        arp_mode[1] = arp_mode[0];
+        arp_range[1] = arp_range[0];
+        arp_note[1] = arp_note[0];
+        arp_octave[1] = arp_octave[0];
+        arp_dir[1] = arp_dir[0];
+        chip_pq[1] = chip_pq[0];
+        chip_env[1] = chip_env[0];
+        chip_aux_env[1] = chip_aux_env[0];
+        fm_q[1] = fm_q[0];
+        fm_active[1] = fm_active[0];
+        fm_rendered[1] = fm_rendered[0];
+        nv_phase[1] = nv_phase[0];
+        nv_ns[1] = nv_ns[0];
+        nv_lp[1] = nv_lp[0];
+        nv_hp[1] = nv_hp[0];
+        nv_f[1] = nv_f[0];
+        sam_phase[1] = sam_phase[0];
+        sam_f[1] = sam_f[0];
+        sam_ns[1] = sam_ns[0];
+        sam_lp[1] = sam_lp[0];
+        ls_phase[1] = ls_phase[0];
+        ls_freq[1] = ls_freq[0];
+        ls_ne[1] = ls_ne[0];
+        ls_pe[1] = ls_pe[0];
+        ls_ns[1] = ls_ns[0];
+        ls_idx[1] = ls_idx[0];
+        lc_clock[1] = lc_clock[0];
+        lc_pf[1] = lc_pf[0];
+        lc_lpf[1] = lc_lpf[0];
+        lc_rem[1] = lc_rem[0];
+        lc_sample0[1] = lc_sample0[0];
+        lc_sample1[1] = lc_sample1[0];
+        lc_next0[1] = lc_next0[0];
+        lc_next1[1] = lc_next1[0];
+        lc_gain[1] = lc_gain[0];
+        lc_loaded[1] = lc_loaded[0];
+        speech_wq[1] = speech_wq[0];
+        for (i32 i = 0; i < 2; ++i)
+        {
+            nsvf_lp[2 + i] = nsvf_lp[i];
+            nsvf_bp[2 + i] = nsvf_bp[i];
+            lfo_phase[2 + i] = lfo_phase[i];
+            lfo_dphase[2 + i] = lfo_dphase[i];
+            lfo_reset[2 + i] = lfo_reset[i];
+            gl_cp[2 + i] = gl_cp[i];
+            gl_fp[2 + i] = gl_fp[i];
+            gl_next[2 + i] = gl_next[i];
+            gl_cf[2 + i] = gl_cf[i];
+            gl_ff[2 + i] = gl_ff[i];
+            gl_cs[2 + i] = gl_cs[i];
+            gl_cb[2 + i] = gl_cb[i];
+            grain_dc[2 + i] = grain_dc[i];
+            fm_fb0[2 + i] = fm_fb0[i];
+            fm_fb1[2 + i] = fm_fb1[i];
+            fv_patch[2 + i] = fv_patch[i];
+            fv_gate[2 + i] = fv_gate[i];
+            fv_note[2 + i] = fv_note[i];
+            fv_nvel[2 + i] = fv_nvel[i];
+            fv_dirty[2 + i] = fv_dirty[i];
+            lfo_freq[2 + i] = lfo_freq[i];
+            lfo_dinc0[2 + i] = lfo_dinc0[i];
+            lfo_dinc1[2 + i] = lfo_dinc1[i];
+            lfo_rand[2 + i] = lfo_rand[i];
+            lfo_val[2 + i] = lfo_val[i];
+            lfo_amd[2 + i] = lfo_amd[i];
+            lfo_pmd[2 + i] = lfo_pmd[i];
+            lfo_wave[2 + i] = lfo_wave[i];
+            lfo_pint[2 + i] = lfo_pint[i];
+            fp_sustain[2 + i] = fp_sustain[i];
+            fp_gate[2 + i] = fp_gate[i];
+            fp_note[2 + i] = fp_note[i];
+            fp_vel[2 + i] = fp_vel[i];
+            fp_bright[2 + i] = fp_bright[i];
+            fp_env[2 + i] = fp_env[i];
+            fp_pm[2 + i] = fp_pm[i];
+            fp_am[2 + i] = fp_am[i];
+        }
+        for (i32 i = 0; i < 3; ++i)
+        {
+            harm_phase[3 + i] = harm_phase[i];
+            harm_frequency[3 + i] = harm_frequency[i];
+            sam_fp[3 + i] = sam_fp[i];
+        }
+        for (i32 i = 0; i < 4; ++i)
+        {
+            chip_sorted[4 + i] = chip_sorted[i];
+        }
+        for (i32 i = 0; i < 5; ++i)
+        {
+            snare_osc[5 + i] = snare_osc[i];
+            chord_ratio[5 + i] = chord_ratio[i];
+            chord_amp[5 + i] = chord_amp[i];
+            chord_to_aux[5 + i] = chord_to_aux[i];
+            ss_phase[5 + i] = ss_phase[i];
+            ss_next[5 + i] = ss_next[i];
+            ss_seg[5 + i] = ss_seg[i];
+            ss_f[5 + i] = ss_f[i];
+            ss_g8[5 + i] = ss_g8[i];
+            ss_g4[5 + i] = ss_g4[i];
+            ss_g2[5 + i] = ss_g2[i];
+            ss_g1[5 + i] = ss_g1[i];
+            wo_phase[5 + i] = wo_phase[i];
+            wo_f[5 + i] = wo_f[i];
+            wo_amp[5 + i] = wo_amp[i];
+            wo_wf[5 + i] = wo_wf[i];
+            wo_lp[5 + i] = wo_lp[i];
+            wo_dlp[5 + i] = wo_dlp[i];
+            wo_dprev[5 + i] = wo_dprev[i];
+            sq_mp[5 + i] = sq_mp[i];
+            sq_sp[5 + i] = sq_sp[i];
+            sq_ns[5 + i] = sq_ns[i];
+            sq_high[5 + i] = sq_high[i];
+            sq_mf[5 + i] = sq_mf[i];
+            sq_sf[5 + i] = sq_sf[i];
+        }
+        for (i32 i = 0; i < 6; ++i)
+        {
+            hat_square[6 + i] = hat_square[i];
+            particle_pre[6 + i] = particle_pre[i];
+            particle_g[6 + i] = particle_g[i];
+            particle_q[6 + i] = particle_q[i];
+        }
+        for (i32 i = 0; i < 8; ++i)
+        {
+            grain_rank[8 + i] = grain_rank[i];
+            grain_from_value[8 + i] = grain_from_value[i];
+            grain_interval[8 + i] = grain_interval[i];
+            grain_phase[8 + i] = grain_phase[i];
+            grain_fm[8 + i] = grain_fm[i];
+            grain_amplitude[8 + i] = grain_amplitude[i];
+            grain_previous_size_ratio[8 + i] = grain_previous_size_ratio[i];
+            grain_filter_coefficient[8 + i] = grain_filter_coefficient[i];
+            grain_saw_phase[8 + i] = grain_saw_phase[i];
+            grain_saw_next[8 + i] = grain_saw_next[i];
+            grain_saw_frequency[8 + i] = grain_saw_frequency[i];
+            grain_saw_gain[8 + i] = grain_saw_gain[i];
+            grain_sine_x[8 + i] = grain_sine_x[i];
+            grain_sine_y[8 + i] = grain_sine_y[i];
+            grain_sine_epsilon[8 + i] = grain_sine_epsilon[i];
+            grain_sine_amplitude[8 + i] = grain_sine_amplitude[i];
+        }
+        for (i32 i = 0; i < 10; ++i)
+        {
+            ls_k[10 + i] = ls_k[i];
+        }
+        for (i32 i = 0; i < 11; ++i)
+        {
+            ls_s[11 + i] = ls_s[i];
+        }
+        for (i32 i = 0; i < 12; ++i)
+        {
+            fm_acc[12 + i] = fm_acc[i];
+            speech_t0[12 + i] = speech_t0[i];
+            speech_t1[12 + i] = speech_t1[i];
+            op_phase[12 + i] = op_phase[i];
+            op_amp[12 + i] = op_amp[i];
+            fm_headroom[12 + i] = fm_headroom[i];
+            fm_ratio[12 + i] = fm_ratio[i];
+        }
+        for (i32 i = 0; i < 14; ++i)
+        {
+            fe_stage[14 + i] = fe_stage[i];
+            fe_phase[14 + i] = fe_phase[i];
+            fe_start[14 + i] = fe_start[i];
+        }
+        for (i32 i = 0; i < 24; ++i)
+        {
+            tr_path_x[24 + i] = tr_path_x[i];
+            tr_path_y[24 + i] = tr_path_y[i];
+        }
+        for (i32 i = 0; i < 36; ++i)
+        {
+            additive_amp[36 + i] = additive_amp[i];
+            harm_amp[36 + i] = harm_amp[i];
+        }
+        for (i32 i = 0; i < 56; ++i)
+        {
+            fe_inc[56 + i] = fe_inc[i];
+            fe_level[56 + i] = fe_level[i];
+        }
+        for (i32 i = 0; i < 64; ++i)
+        {
+            sv1[64 + i] = sv1[i];
+            sv2[64 + i] = sv2[i];
+        }
+        for (i32 i = 0; i < 1024; ++i)
+        {
+            ens_buf[1024 + i] = ens_buf[i];
+        }
+        for (i32 i = 0; i < 8192; ++i)
+        {
+            diffuser[8192 + i] = diffuser[i];
+        }
     }
 
     // One sample of voice v: engine, limiter and low-pass gate, into voice_out and voice_aux.

@@ -12,8 +12,14 @@ if [ ! -f "$PROBE/NitroSemanticProbe.class" ]; then
   "$HERE/tools/javac25" -cp "$B/bin/bitwig.jar:$B/bin/libs.jar" -d "$PROBE" \
     "$HERE/terceros/bitwig-devices-blueprint/tools/host_compiler/NitroSemanticProbe.java"
 fi
+# The probe reports a failed analysis as text (ERROR ...), not by its exit status: both count.
+OUT=$(mktemp)
+trap 'rm -f "$OUT"' EXIT
+status=0
 "$B/lib/jre/bin/java" -DinstallationRoot="$B" -Dnitro.frontend=windows-6.1.7 \
-  -cp "$PROBE:$B/bin/bitwig.jar:$B/bin/libs.jar" NitroSemanticProbe "$@" 2>&1 | grep -v "nitro warning"
+  -cp "$PROBE:$B/bin/bitwig.jar:$B/bin/libs.jar" NitroSemanticProbe "$@" >"$OUT" 2>&1 || status=$?
+grep -v "nitro warning" "$OUT" || true
+if [ "$status" -ne 0 ] || grep -q "ERROR" "$OUT"; then exit 1; fi
 # Bitwig's LLVM backend has no overloading: two methods with the same name pass the semantic
 # analysis but the device fails to compile in Bitwig ("invalid redefinition of function").
 for f in "$@"; do

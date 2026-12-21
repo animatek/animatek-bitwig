@@ -154,3 +154,5 @@ def document(project, binary):
         "metadata": shell.metadata(project, revision), "body": body,
         "meta_nonce": "0" * 32, "body_nonce": "0" * 32,
     }
+
+validate_layout = shell.validate_layout  # for tools/panel_editor.py

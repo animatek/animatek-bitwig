@@ -6,22 +6,39 @@
 # Without env-file it takes the environment of the running BitwigStudio (started from Patchbay);
 # env-file: one VAR=value per line, as `tr '\0' '\n' < /proc/<BitwigStudio pid>/environ` writes it.
 # Save the open projects first: Ctrl+Q asks about unsaved changes and this script does not answer.
+# Only the 6.1.7 that Patchbay runs is touched: the everyday Bitwig (6.1.10) may be open at the same
+# time, and it is told apart by its executable, not by its name or its window title.
 set -e
 ENV_FILE=${1:-}
+BML="$HOME/.local/share/PatchbayLauncher/installs/BML-0.36.0-dev.17-linux"
+BW_DIR="$HOME/Bitwig-Studio-6.1.7/opt/bitwig-studio"
+BW="$BW_DIR/bitwig-studio"
+patchbay_pids() {
+  for p in $(ps -eo pid=,comm= | awk '$2 == "BitwigStudio" {print $1}'); do
+    case "$(readlink "/proc/$p/exe" 2>/dev/null)" in "$BW_DIR"/*) echo "$p" ;; esac
+  done
+}
+PIDS=$(patchbay_pids)
+if [ "$(printf '%s\n' "$PIDS" | grep -c .)" -gt 1 ]; then
+  echo "More than one Bitwig 6.1.7 is running ($PIDS): quit the extra ones first"; exit 1
+fi
+PID=$PIDS
 if [ -z "$ENV_FILE" ]; then
-  PID=$(ps -eo pid,comm | awk '$2 == "BitwigStudio" {print $1; exit}')
-  [ -n "$PID" ] || { echo "Bitwig is not running: pass an env-file"; exit 1; }
+  [ -n "$PID" ] || { echo "Bitwig 6.1.7 is not running: pass an env-file"; exit 1; }
   ENV_FILE=$(mktemp)
   tr '\0' '\n' < "/proc/$PID/environ" > "$ENV_FILE"
 fi
-BML="$HOME/.local/share/PatchbayLauncher/installs/BML-0.36.0-dev.17-linux"
-BW="$HOME/Bitwig-Studio-6.1.7/opt/bitwig-studio/bitwig-studio"
-running() { ps -eo comm | grep -q '^BitwigStudio$'; }
-if running; then
-  W=$(DISPLAY=:0 xdotool search --name "Bitwig Studio" | head -1)
+if [ -n "$PID" ]; then
+  # Its own window: by PID; by title only when no other Bitwig is running.
+  W=$(DISPLAY=:0 xdotool search --pid "$PID" --name "Bitwig Studio" 2>/dev/null | head -1)
+  if [ -z "$W" ]; then
+    others=$(ps -eo pid=,comm= | awk -v p="$PID" '$2 == "BitwigStudio" && $1 != p' | grep -c . || true)
+    [ "$others" -eq 0 ] || { echo "Cannot tell the 6.1.7 window from the other Bitwig's: quit it by hand"; exit 1; }
+    W=$(DISPLAY=:0 xdotool search --name "Bitwig Studio" | head -1)
+  fi
   DISPLAY=:0 xdotool windowactivate --sync "$W" key --window "$W" ctrl+q
   i=0
-  while running; do
+  while kill -0 "$PID" 2>/dev/null; do
     i=$((i + 1))
     [ $i -gt 60 ] && { echo "Bitwig did not quit (unsaved changes dialog?)"; exit 1; }
     sleep 1

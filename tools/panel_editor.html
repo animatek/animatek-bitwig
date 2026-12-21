@@ -570,7 +570,7 @@ async function save(build) {
   status(build ? "Guardando y construyendo…" : "Guardando…");
   $("save").disabled = $("build").disabled = true;
   try {
-    const r = await fetch(`/api/save${build ? "?build=1" : ""}`, { method: "POST", body: JSON.stringify(layout) });
+    const r = await fetch(`/api/save${build ? "?build=1" : ""}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(layout) });
     const out = await r.json();
     if (!r.ok) { status("Error: " + out.error); return; }
     if (!build) { status("Guardado en layout.json."); return; }

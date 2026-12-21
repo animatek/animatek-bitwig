@@ -13,3 +13,10 @@ _spec.loader.exec_module(_resonator)
 
 def document(project, binary, mix_binary):
     return _resonator.document(project, binary, mix_binary, fx=True, layout_path=HERE / "layout.json")
+
+
+# The panel editor (tools/panel_editor.py) reads the parameters from here: the instrument's, plus
+# Strum, Frequency and Mix, as the effect is built.
+PARAMETERS = _resonator.PARAMETERS + _resonator.FX_PARAMETERS
+
+validate_layout = _resonator.validate_layout

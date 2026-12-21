@@ -67,7 +67,9 @@ component atek303_v2
         {
             i32 key = note_in.key;
             remove_key(key);
-            if (held_count == 0)
+            // A trigger still pending (two notes in the same sample, nothing held before) stays a
+            // trigger: the later note only changes its key, or the envelope would never fire.
+            if (held_count == 0 || request == 1)
                 request = 1;
             else
                 request = 2;

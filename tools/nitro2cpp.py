@@ -54,8 +54,10 @@ def translate(src: str) -> str:
         name = m.group(1)
         body = body.replace(f"{name}.type == {name}.NOTE_ON", "is_on")
         body = body.replace(f"{name}.type == {name}.NOTE_OFF", "!is_on")
-        body = body.replace(f"{name}.key", "key").replace(f"{name}.v", "velocity")
-        src = src[:m.start()] + "void note_event(bool is_on, int32_t key, double velocity) {" + body + "}" + src[i:]
+        # The event's key has its own name: handlers often declare a local `key` (i32 key = note_in.key),
+        # which as `int32_t key = key;` would read itself, uninitialised.
+        body = body.replace(f"{name}.key", "event_key").replace(f"{name}.v", "velocity")
+        src = src[:m.start()] + "void note_event(bool is_on, int32_t event_key, double velocity) {" + body + "}" + src[i:]
     src = re.sub(r"value_inport (\w+) (\w+);", lambda m: f"{TYPES[m.group(1)]} {m.group(2)} = 0;", src)
     src = re.sub(r"audio_inport f32 (\w+)( = [^;]+)?;", lambda m: f"float {m.group(1)}{m.group(2) or ' = 0'};", src)
     src = re.sub(r"audio_inport (\w+);", r"float \1[2] = {0, 0};", src)      # stereo input

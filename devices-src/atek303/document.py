@@ -441,9 +441,29 @@ def drawing_shader(source, color):
     return f"const half3 curveColor = half3({rgb});{separator}{rest}"
 
 
+def validate_layout(layout):
+    """Refuse a layout Bitwig 6.1.7 could not load: a style past the end of its enum is "Unknown enum
+    value" and the device does not load (with the 303 project open, Bitwig does not start). The panel
+    editor calls this before saving, and main_panel before building."""
+    ranges = {"popup": POPUP_STYLES, "toggle": BUTTON_STYLES, "buttons": BUTTON_STYLES,
+              "field": NUMBER_FIELD_STYLES}
+    for sec in layout.get("sections", []):
+        for it in sec.get("items", []):
+            kind = it.get("type")
+            if "style" not in it:
+                continue
+            style = it["style"]
+            if kind not in ranges:
+                raise ValueError(f"layout.json: un elemento {kind!r} no lleva estilo")
+            if type(style) is not int or not 0 <= style < ranges[kind]:
+                raise ValueError(f"layout.json: estilo {style!r} fuera de rango para {kind!r} "
+                                 f"(0-{ranges[kind] - 1}); los estilos sin probar van al Lab")
+
+
 def main_panel(layout, ref_of, note_fx_ref, fx_ref, drawing_refs, mod_ref=None, extra_chains=None):
     """The panel, from layout.json (edited with tools/panel_editor.py). extra_chains: more nested
     chains by identifier, for layout items of type "chain"."""
+    validate_layout(layout)
     specs = {spec[2]: spec for spec in PARAMETERS}
     chains = {"NOTE_FX": note_fx_ref, "FX": fx_ref, **(extra_chains or {})}
 

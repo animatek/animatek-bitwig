@@ -7026,9 +7026,13 @@ component atek_resonator
     }
 
     // stmlib::SemitonesToRatio, with its two tables; the argument rounded to float32 as in the module.
+    // The tables cover -128..+128 semitones: outside that (a high note with a big Ratio and Pitch
+    // Offset reached index 281) the argument is held at the edge instead of reading past the table.
+    // The edge is the last filled entry, 255 + 255/256: as in stmlib, entry 256 of both tables is 0
+    // (declared 257, given 256), and a ratio of 0 left the excitation filter dividing by zero.
     f64 s2r(f64 semitones)
     {
-        f64 pitch = ((((semitones).f32).f64 + 128.0).f32).f64;
+        f64 pitch = clamp_f(((((semitones).f32).f64 + 128.0).f32).f64, 0.0, 255.99609375);
         i32 i = (trunc_f(pitch)).i32;
         f64 f = pitch - (i).f64;
         return pitch_high[i] * pitch_low[(trunc_f(f * 256.0)).i32];
@@ -8552,10 +8556,11 @@ component atek_resonator
         f64 wet = 1.0;
         if (fx_device)
             wet = clamp_f(k_mix, 0.0, 1.0);
-        f64 odd = part_out[pos] * level * wet;
-        f64 even = part_aux[pos] * level * wet;
+        f64 even_source = part_aux[pos];
         if (stereo_active)
-            even = part_aux[24 + pos] * level;
+            even_source = part_aux[24 + pos];
+        f64 odd = part_out[pos] * level * wet;
+        f64 even = even_source * level * wet;
         f32<> odd_result = 0.0;
         odd_result[0] = (odd * near).f32;
         odd_result[1] = (odd * far).f32;
@@ -8564,8 +8569,9 @@ component atek_resonator
         even_result[0] = (even * far).f32;
         even_result[1] = (even * near).f32;
         even_out = even_result;
-        // The dry input, 48 samples late (a block in, a block out) to line up with the resonator.
-        i32 read = (dry_pos + 64 - 48) % 64;
+        // The dry input, 24 samples late to line up with the resonator: a sample is rendered at the
+        // start of the next block and comes out at the same position in it (measured with an impulse).
+        i32 read = (dry_pos + 64 - 24) % 64;
         f32<> dry_result = 0.0;
         if (fx_device)
         {

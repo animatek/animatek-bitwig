@@ -27,6 +27,9 @@ Por eso hay una 6.1.7 aparte, sacada del .deb de bitwig.com sin instalar nada en
   de ahi su Java (el de Bitwig).
 - Con mods solo se arranca **desde Patchbay**. Arrancado normal, Bitwig va sin mods.
 - Cuando Patchbay publique mapas para 6.1.10, se cambia la ruta y se puede borrar la 6.1.7.
+  **Ya estan** (release `maps` de shaboogen-dev/Patchbay, 2026-12-07, mapper 2.0.0-dev.15): el
+  `linux-6.1.10` coincide con el sha256 del `bitwig.jar` de `~/Bitwig-Studio-6.1.10` (comprobado el
+  2026-12-21). Pasar a la 6.1.10 obliga a recompilar devices, mods y Agent Bridge: decision de Javier.
 
 ## Carpetas
 
@@ -74,7 +77,7 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   compila y copia a `build/devices/`. **v0 probado en Bitwig el 2026-11-27**: le llegan notas y el
   volumen va. Sintaxis de eventos: `event_inport NoteEvent note_in { if (note_in.type == note_in.NOTE_ON) ... note_in.key }`.
 - **Comprobar sin abrir Bitwig:** `tools/nitro-check.sh <fuente.nitro>` corre el analisis
-  semantico de Bitwig (da OK o el error exacto). Pasarlo siempre antes de probar en vivo.
+  semantico de Bitwig (da OK o el error exacto, y sale con 1 si falla). Pasarlo siempre antes de probar en vivo.
 - **Trampas de Nitro 6.1.7** (aprendidas a mano): no hay `tan`, `tanh`, `mix` ni `clamp`
   (compilan pero fallan); una constante que Nitro calcula solo (`log(2.0)`, `1.0 - exp(-3.0)`)
   sale `f32` y choca con `f64`: escribirla ya calculada; salida estereo con `out = s;` (no
@@ -98,7 +101,8 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   abre «Recuperar proyectos» y reabre cada proyecto en otra pestaña (2026-12-02: siete «New 1»).
   **Para reiniciar: `tools/restart-bitwig.sh`** (guardar antes los proyectos abiertos): sale con
   Ctrl+Q, relanza por Patchbay con el entorno del Bitwig que corre (o el de un fichero, si esta
-  cerrado) y espera al bridge. Probado el 2026-12-02: arranca
+  cerrado) y espera al bridge. Solo toca la 6.1.7 (la elige por su ejecutable y su PID), aunque la de
+  diario este abierta a la vez. Probado el 2026-12-02: arranca
   limpio con un «New 1» y sin pestañas de recuperacion. Javier autorizo usarlo ese dia.
 - **Panel y cadenas (probado en Bitwig, 2026-11-27):** secciones = `grid_panel_item` anidado con
   `border_style 1` y coordenadas relativas; `brightness 3` sale negro, `0` da fondo de device.

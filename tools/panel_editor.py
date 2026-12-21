@@ -101,10 +101,27 @@ def make_handler(workspace: Path, metadata: dict, validate=None):
             else:
                 self.send(404, b'{"error": "not found"}')
 
+        def same_origin(self) -> bool:
+            """Only the editor's own page may save: the Host must be this server (no DNS rebinding),
+            an Origin, if sent, must be it too, and the body must be declared JSON, which a page of
+            another origin cannot send without a CORS preflight this server never answers."""
+            port = self.server.server_port
+            local = {f"127.0.0.1:{port}", f"localhost:{port}"}
+            if self.headers.get("Host") not in local:
+                return False
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in {f"http://{h}" for h in local}:
+                return False
+            if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                return False
+            return self.headers.get("Content-Type", "").split(";")[0].strip() == "application/json"
+
         def do_POST(self):
             path = urlsplit(self.path)
             if path.path != "/api/save":
                 return self.send(404, b'{"error": "not found"}')
+            if not self.same_origin():
+                return self.send(403, b'{"error": "solo desde el propio editor"}')
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 layout = json.loads(self.rfile.read(length))
