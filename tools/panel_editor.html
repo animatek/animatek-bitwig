@@ -441,8 +441,12 @@ function inspector() {
     }
     if (["knob", "toggle"].includes(t.type)) box.appendChild(field("Título", t.title ?? "", (v) => { if (v) t.title = v; else delete t.title; }, "text"));
     if (!grid && t.param !== undefined) {
-      const kinds = { knob: ["dec"], field: ["dec"], popup: ["idx"], buttons: ["idx"], toggle: ["bool"] }[t.type] || [];
-      box.appendChild(selectField("Parámetro", t.param, params.filter((p) => kinds.includes(p.kind)).map((p) => [p.id, `${p.title} (${p.id})`]), (v) => (t.param = v)));
+      // A number field shows decimals or integers (Ratio num:den); a knob only takes decimals.
+      const kinds = { knob: ["dec"], field: ["dec", "int"], popup: ["idx"], buttons: ["idx"], toggle: ["bool"] }[t.type] || [];
+      const choices = params.filter((p) => kinds.includes(p.kind)).map((p) => [p.id, `${p.title} (${p.id})`]);
+      // With no parameter (or one the device no longer has) the menu says so, and any choice assigns it.
+      if (!choices.some(([id]) => id === t.param)) choices.unshift([t.param ?? "", t.param ? `${t.param} (no existe)` : "— elegir —"]);
+      box.appendChild(selectField("Parámetro", t.param ?? "", choices, (v) => (t.param = v || undefined)));
       if (duplicates().has(t.param)) {
         const w = document.createElement("div"); w.className = "hint"; w.style.color = "#E5484D";
         w.textContent = "Este parámetro ya lo usa otro elemento: los dos se moverán a la vez.";

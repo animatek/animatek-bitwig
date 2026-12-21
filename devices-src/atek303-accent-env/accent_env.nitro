@@ -134,12 +134,15 @@ component atek303_accent_envelope
         modulation_out = fmin(1.0, 0.3481 * (last_frame[0] + last_frame[1]));
         // The panel draws isolated notes at the current settings, plus where the
         // left channel's note is now: seconds since its trigger, negative if accented.
-        // The Grid sums this across playing voices, so x counts them: N <= x < 1.1 N.
-        // The other knob values divide by N; the playhead is only drawn for one voice.
+        // The Grid sums this across playing voices, so x counts them: each voice adds 1 plus its
+        // attack / 2048 (0.5 s at most), so the fraction stays under 1 up to 2047 voices and floor(x)
+        // is the count (with 0.2 per second, ten voices at 500 ms read as eleven). 1/2048 keeps the
+        // attack to about 0.1 ms after the f32 sum. The other knob values divide by N; the playhead
+        // is only drawn for one voice.
         EnvelopeChannel shown = channels[0];
         f64 playhead = shown.time;
         if (shown.accented)
             playhead = -0.0001 - playhead;
-        display = <(1.0 + 0.2 * attack_seconds).f32, (decay_knob).f32, (accent_knob).f32, (playhead).f32>;
+        display = <(1.0 + 0.00048828125 * attack_seconds).f32, (decay_knob).f32, (accent_knob).f32, (playhead).f32>;
     }
 }

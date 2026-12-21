@@ -1,6 +1,6 @@
 # Revisión de código de Codex
 
-12 hallazgos pendientes. Marca cada casilla cuando la corrección esté verificada.
+Todos los hallazgos resueltos (2026-12-21). Marca cada casilla cuando la corrección esté verificada.
 
 La revisión reconstruyó los cinco dispositivos en un directorio temporal y obtuvo binarios idénticos a los publicados. Las comprobaciones de los hallazgos se hicieron fuera de Bitwig.
 
@@ -76,13 +76,13 @@ La revisión reconstruyó los cinco dispositivos en un directorio temporal y obt
 
 ## P3
 
-- [ ] **12. Permitir asignar parámetros enteros a los campos del panel**
+- [x] **12. Permitir asignar parámetros enteros a los campos del panel**
 
   El inspector solo ofrece parámetros `dec` para un `field`, aunque los campos de Ratio son `int` y el constructor admite ese tipo. Al seleccionar un campo de Ratio, su parámetro actual no aparece en el selector. Si se borra, tampoco puede volver a asignarse. Incluye los enteros en los campos numéricos y mantén el selector de knobs limitado a los tipos que admite.
 
   [Selector en panel_editor.html](tools/panel_editor.html#L439-L441) · [Parámetros enteros en Bitwig](CLAUDE.md#L129-L134)
 
-- [ ] **13. Separar el recuento de voces del ataque en la gráfica AD303**
+- [x] **13. Separar el recuento de voces del ataque en la gráfica AD303**
 
   En un Grid polifónico, la señal del panel suma el valor de cada voz. Con diez voces activas y Attack a 500 ms, cada una aporta `1.1`. El shader interpreta el total como once voces, dibuja un ataque de 0 ms y divide Decay y Accent por once. Usa una codificación que permita recuperar el recuento de voces sin confundirlo con la suma del ataque.
 

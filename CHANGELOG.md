@@ -11,6 +11,7 @@ Add user-visible changes under **Unreleased** as they land. When publishing an u
 - **Atek Resonator / Atek Resonator FX** — A very high pitch (a high note with a large Ratio and Pitch Offset) read past the end of the pitch table; the pitch now stops at the table's top instead.
 - **Atek Resonator FX** — With Stereo Detune on, Mix no longer leaves the resonance on the right channel at 0 %. The dry signal is now aligned with the processed one (both 24 samples late), so intermediate Mix settings no longer comb-filter.
 - **ATEK303** — Two notes arriving at the same moment with no note held now trigger the envelope, instead of sliding silently to the second note.
+- **ATEK303 Accent Env** — The envelope drawing no longer misreads the attack with many voices playing (ten voices at 500 ms drew a 0 ms attack and shrank Decay and Accent). To update an instance in a saved Grid patch, insert a fresh copy.
 - **Atek Macro Synth** — Turning Stereo Detune on while a sound rings now copies the state of every engine to the right channel. Before, the modal, Bass Drum, Snare, Hi-Hat, chiptune and six-operator FM engines went silent on the right, and swarm, wavetable and speech sounded wrong there.
 
 ## 2026-12-08

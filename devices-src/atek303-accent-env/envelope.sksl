@@ -1,9 +1,9 @@
 // Green: a normal note. White: an isolated accented note, whose sweep adds on top
 // of the envelope as in Open303 (up to 1.436 at full accent). The dot follows the
 // note that is playing now.
-// audioLow = (1 + 0.2 attack seconds, decay knob, accent knob, playhead). The
+// audioLow = (1 + attack seconds / 2048, decay knob, accent knob, playhead). The
 // playhead is seconds since the trigger, negative for an accented note. The Grid
-// sums the voices that are playing: x then holds their count N, with x < 1.1 N.
+// sums the voices that are playing: x then holds their count N, with x < N + N / 4096.
 uniform float4 audioLow;
 
 const float accentTau = 0.0868589;
@@ -55,7 +55,7 @@ half4 main(float2 fragCoord) {
     // Zeros before the first block, or anything out of range (NaN fails every
     // comparison), fall back to the defaults with no playhead.
     float voices = floor(data.x + 0.0001);
-    float3 knobs = voices >= 1.0 ? float3(data.yz, 5.0 * (data.x / voices - 1.0)) / float3(voices, voices, 1.0)
+    float3 knobs = voices >= 1.0 ? float3(data.yz, 2048.0 * (data.x / voices - 1.0)) / float3(voices, voices, 1.0)
                                  : float3(-1.0);
     bool valid = knobs.x >= 0.0 && knobs.x <= 1.0 && knobs.y >= 0.0 && knobs.y <= 1.0
               && knobs.z >= -0.001 && knobs.z <= 0.501;
