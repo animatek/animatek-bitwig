@@ -166,6 +166,12 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   Multiband FX-4 de polarity, `terceros/bitwig-devices/Bitwig-6.1.7`). Los puertos estereo se declaran
   `audio_inport odd;`. `build.py` de atek-resonator compila varios `.nitro` (lista en
   `sources.nitro`). Probado el 2026-12-02 con las cadenas Odd y Even de Atek Resonator.
+- **Un device tambien se copia dentro del proyecto** (2026-12-21, ATEK303 SEQ): al abrir un proyecto
+  guardado sale la copia vieja, no el `.bwdevice` recien construido. Para ver un cambio hay que
+  **borrar el device y volver a meterlo** (o probar en un proyecto nuevo). Antes de dar por malo un
+  cambio, confirmar que lo que se ve es la version nueva. El SEQ lleva `revision` en
+  `bitwig-project.json` (sube en cada cambio) para `device_revision` y `revision_no`; si Bitwig
+  avisa solo de la version nueva con eso, esta por ver.
 - **Al probar en un proyecto de prueba, Javier puede estar tocandolo:** un cambio suyo (Voices a 4)
   parecio un fallo del device. Releer los parametros con `device_parameters` antes de cada render.
 - **Atek Resonator** (`devices-src/atek-resonator/`): Rings como instrumento. `test/` tiene la

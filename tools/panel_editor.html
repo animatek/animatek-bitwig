@@ -130,7 +130,7 @@ const stage = $("stage");
 const status = (msg) => { $("status").textContent = msg; };
 const param = (id) => params.find((p) => p.id === id);
 const decorative = (it) => ["label", "icon"].includes(it.type);
-const hasColor = (it) => !grid || !["modsource", "drawing"].includes(it.type);
+const hasColor = (it) => !grid || !["modsource", "drawing", "face"].includes(it.type);
 const htmlText = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 const itemColor = (it) => PALETTE[it.color ?? jacks[it.port]?.color ?? (grid && it.type === "knob" ? 4 : 6)];
@@ -254,7 +254,7 @@ function itemHTML(it, w, h) {
     case "label": return `<span class="label" style="color:${col}">${htmlText(it.text)}</span>`;
     case "jack": return `<span class="port-dot" style="color:${col}"></span>`;
     case "popup": return `<span style="color:${col}">${p?.choices?.[p.default ?? 0] || "—"}</span><span style="color:${col}">▾</span>`;
-    case "field": return `<span style="color:${col}">${Number(p?.default ?? 0).toFixed(2)}${p?.unit ? " " + p.unit : ""}</span>`;
+    case "field": return `<span style="color:${col}">${Number(p?.default ?? 0).toFixed(p?.kind === "int" ? 0 : 2)}${p?.unit ? " " + p.unit : ""}</span>`;
     case "buttons": return (p?.choices || ["A", "B"]).map((c, i) => `<span class="${i === (p?.default ?? 0) ? "on" : ""}">${c}</span>`).join("");
     case "toggle": {
       if (!it.icon) {
@@ -277,6 +277,11 @@ function itemHTML(it, w, h) {
       const url = "url('/icon/device/map_modulation')";
       return `<div style="width:100%;height:100%;background:${PALETTE[it.color ?? 1]};mask:${url} center/contain no-repeat"></div>`;
     }
+    case "seed":   // ATEK303 SEQ: the Seed field with the whole number drawn over it (seed_number.sksl)
+      return `<span style="color:${col};margin-left:auto">${Math.round(Number(param("PATTERN_SEED")?.default ?? 1))}</span>`;
+    case "face":   // ATEK303 SEQ: the acid face, a button that rolls a new pattern (acid_face.sksl)
+      return `<svg width="100%" height="100%" viewBox="0 0 100 100"><path fill-rule="evenodd" fill="${PALETTE[it.color ?? 4]}"
+        d="M 0.5,50 A 49.5,49.5 0 1 0 99.5,50 A 49.5,49.5 0 1 0 0.5,50 Z M 36,13.5 A 5.5,15.2 0 1 0 36,43.9 A 5.5,15.2 0 1 0 36,13.5 Z M 63.7,13.5 A 5.5,15.2 0 1 0 63.7,43.9 A 5.5,15.2 0 1 0 63.7,13.5 Z M 10.169,51.763 A 39.73,39.73 0 0 0 88.831,51.763 L 85.169,51.237 A 36.03,36.03 0 0 1 13.831,51.237 Z"/></svg>`;
     case "drawing":
       if (it.source === "envelope") return grid ? gridEnvelopePreview(w, h) : envelopePreview(PALETTE[it.color ?? 4]);
       return `<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">

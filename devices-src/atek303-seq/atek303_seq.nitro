@@ -1,0 +1,868 @@
+// ATEK303 SEQ: an acid pattern generator as a Note FX, synced to Bitwig's transport.
+//
+// The generator is a port of the ATEK303 SEQ of Animatek's VCV Rack plugin (AcidCorpus.hpp,
+// AcidGen.hpp and the dual v4 generator of AcidPattern.hpp, same author). A seed and six
+// character controls give one 64-step pattern, always the same for the same values, so the
+// project stores the pattern through its parameters. With the seed fixed, raising Density only
+// adds notes: the notes already there keep their pitch, octave and accent.
+//
+// The notes follow Open303's rules, which ATEK303 reads: an accented step is sent with
+// velocity 127 and a plain one with 80 (ATEK303 accents from 100 up), and a slide is the next
+// note starting before the slid note ends. A tie holds the note across the steps it covers.
+//
+// The 32-bit arithmetic of the original (xorshift32 and the stream mixer) runs in i64 with
+// explicit masks: Nitro lowers >> to a signed shift, and the values stay below 2^48.
+component atek303_seq
+{
+   audio_inport f32 seed = 1.0;     // a whole number, 1-9999: the acid face writes it
+   value_inport i32 steps = 16;
+   value_inport i32 rate = 2;
+   audio_inport f32 gate_len = 0.85;
+   audio_inport f32 density = 0.65;
+   audio_inport f32 spread = 0.45;
+   audio_inport f32 accent_amount = 0.6;
+   audio_inport f32 slide_amount = 0.5;
+   value_inport i32 root = 0;
+   value_inport i32 scale = 0;
+   value_inport i32 octave = 1;
+   value_inport bool transport_playing;
+   audio_inport f64 beat_time;
+   audio_inport f32 beats_per_frame;
+   event_inport NoteEvent note_thru { send note_out note_thru; }
+
+   event_outport NoteEvent note_out;
+   audio_outport f32<4> display;    // x: the seed that plays, for the panel
+
+   // ---- tables (AcidCorpus.hpp and AcidGen.hpp), filled in init ----
+   i32[8] scale_n;
+   i32[96] scale_s;
+   f32[12] pitch_weight;
+   f32[7] vocab_cdf;
+   f32[13] slide_by_leap;
+   f32[5] contour_weight;
+   i32[6] shift_table;
+
+   // ---- 32-bit helpers ----
+   i64 mask32 = 0;
+   i64 mask16 = 0;
+   i64[6] rng;          // streams: 0 style, 1 time, 2 pitch, 3 octave, 4 accent, 5 slide
+
+   // ---- the pattern, v4: time per step, pitch events packed in order of attack ----
+   i32[64] time_state;  // 0 rest, 1 note, 2 tie
+   i32[64] p_degree;
+   i32[64] p_octave;
+   i32[64] p_accent;
+   i32[64] p_slide;
+   i32 pitch_length = 0;
+
+   // ---- the rendered grid that plays ----
+   i32[64] g_gate;
+   i32[64] g_tie;
+   i32[64] g_accent;
+   i32[64] g_slide;
+   i32[64] g_degree;
+   i32[64] g_octave;
+
+   // ---- generator scratch ----
+   f32[64] activation;
+   i32[64] tie_plan;
+   i32[64] candidate_at;
+   i32[64] event_at;
+   i32[64] c_degree;
+   i32[64] c_octave;
+   i32[64] c_accent;
+   i32[64] vocab_shift;
+   i32[12] vocab;
+   i32[12] taken;
+   i32[4] cell_vocab;
+   i32 vocab_length = 1;
+   i32 last_contour = 0;
+
+   // ---- what the pattern was made from ----
+   i32 made_seed = -1;
+   i32 made_scale = -1;
+   f32 made_density = -1.0;
+   f32 made_spread = -1.0;
+   f32 made_accent = -1.0;
+   f32 made_slide = -1.0;
+   i32 check_frames = 0;
+
+   // ---- playback ----
+   bool clock_running = false;
+   bool clock_reanchor = false;
+   f64 clock_host_beat = 0.0;
+   i32 clock_rate = -1;
+   i64 clock_tick = 0;
+   i32 held_key = -1;
+   bool hold_open = false;
+   f64 release_beat = 0.0;
+   i32[8] queue_on;
+   i32[8] queue_key;
+   f32[8] queue_velocity;
+   i32 queue_count = 0;
+   f32<4> display_data;
+
+   init
+   {
+      mask16 = (65535).i64;
+      mask32 = (mask16 << (16).i64) | mask16;
+
+      for (i32 i = 0; i < 96; ++i) scale_s[i] = 0;
+      // Acid (minor pentatonic)
+      scale_n[0] = 5; scale_s[0] = 0; scale_s[1] = 3; scale_s[2] = 5; scale_s[3] = 7; scale_s[4] = 10;
+      // Natural minor
+      scale_n[1] = 7; scale_s[12] = 0; scale_s[13] = 2; scale_s[14] = 3; scale_s[15] = 5; scale_s[16] = 7; scale_s[17] = 8; scale_s[18] = 10;
+      // Phrygian
+      scale_n[2] = 7; scale_s[24] = 0; scale_s[25] = 1; scale_s[26] = 3; scale_s[27] = 5; scale_s[28] = 7; scale_s[29] = 8; scale_s[30] = 10;
+      // Harmonic minor
+      scale_n[3] = 7; scale_s[36] = 0; scale_s[37] = 2; scale_s[38] = 3; scale_s[39] = 5; scale_s[40] = 7; scale_s[41] = 8; scale_s[42] = 11;
+      // Dorian
+      scale_n[4] = 7; scale_s[48] = 0; scale_s[49] = 2; scale_s[50] = 3; scale_s[51] = 5; scale_s[52] = 7; scale_s[53] = 9; scale_s[54] = 10;
+      // Blues
+      scale_n[5] = 6; scale_s[60] = 0; scale_s[61] = 3; scale_s[62] = 5; scale_s[63] = 6; scale_s[64] = 7; scale_s[65] = 10;
+      // Major
+      scale_n[6] = 7; scale_s[72] = 0; scale_s[73] = 2; scale_s[74] = 4; scale_s[75] = 5; scale_s[76] = 7; scale_s[77] = 9; scale_s[78] = 11;
+      // Chromatic
+      scale_n[7] = 12;
+      for (i32 i = 0; i < 12; ++i) scale_s[84 + i] = i;
+
+      // How often each pitch class shows up in a bar of the corpus, relative to the tonic.
+      pitch_weight[0] = 5.38; pitch_weight[1] = 1.38; pitch_weight[2] = 1.23; pitch_weight[3] = 1.73;
+      pitch_weight[4] = 1.12; pitch_weight[5] = 1.81; pitch_weight[6] = 1.0; pitch_weight[7] = 1.46;
+      pitch_weight[8] = 1.73; pitch_weight[9] = 1.19; pitch_weight[10] = 2.19; pitch_weight[11] = 1.08;
+
+      vocab_cdf[0] = 0.143; vocab_cdf[1] = 0.264; vocab_cdf[2] = 0.457; vocab_cdf[3] = 0.636;
+      vocab_cdf[4] = 0.772; vocab_cdf[5] = 0.851; vocab_cdf[6] = 1.0;
+
+      slide_by_leap[0] = 0.074; slide_by_leap[1] = 0.274; slide_by_leap[2] = 0.348; slide_by_leap[3] = 0.217;
+      slide_by_leap[4] = 0.525; slide_by_leap[5] = 0.307; slide_by_leap[6] = 0.406; slide_by_leap[7] = 0.241;
+      slide_by_leap[8] = 0.307; slide_by_leap[9] = 0.226; slide_by_leap[10] = 0.28; slide_by_leap[11] = 0.32;
+      slide_by_leap[12] = 0.391;
+
+      // pedal, rise, fall, zigzag, scatter
+      contour_weight[0] = 0.22; contour_weight[1] = 0.18; contour_weight[2] = 0.15;
+      contour_weight[3] = 0.26; contour_weight[4] = 0.19;
+
+      shift_table[0] = 1; shift_table[1] = -1; shift_table[2] = 1;
+      shift_table[3] = -1; shift_table[4] = 2; shift_table[5] = -2;
+   }
+
+   // ---- 32-bit arithmetic ----
+
+   // a * c mod 2^32, with c given as its two 16-bit halves so no product passes 2^48.
+   i64 mul32(i64 a, i64 c_low, i64 c_high)
+   {
+      return (a * c_low + (((a * c_high) & mask16) << (16).i64)) & mask32;
+   }
+
+   i64 mix_seed(i64 value, i64 stream)
+   {
+      // 0x9e3779b9, 0x85ebca6b and 0xc2b2ae35, built from 16-bit halves
+      i64 golden = ((40503).i64 << (16).i64) | (31161).i64;
+      i64 z = value ^ stream ^ golden;
+      z = z ^ (z >> (16).i64);
+      z = mul32(z, (51819).i64, (34283).i64);
+      z = z ^ (z >> (13).i64);
+      z = mul32(z, (44597).i64, (49842).i64);
+      z = z ^ (z >> (16).i64);
+      if (z == (0).i64) z = (1).i64;
+      return z;
+   }
+
+   i64 next_bits(i32 stream)
+   {
+      i64 x = rng[stream];
+      x = x ^ ((x << (13).i64) & mask32);
+      x = x ^ (x >> (17).i64);
+      x = x ^ ((x << (5).i64) & mask32);
+      rng[stream] = x;
+      return x;
+   }
+
+   f32 unit(i32 stream)
+   {
+      return ((next_bits(stream) >> (8).i64)).f32 / 16777216.0;
+   }
+
+   // ---- the generator (AcidDualGenerator::generate) ----
+
+   i32 semi_of(i32 d, i32 o, i32 si)
+   {
+      i32 n = scale_n[si];
+      i32 i = (d % n + n) % n;
+      return scale_s[si * 12 + i] + 12 * (o + (d - i) / n);
+   }
+
+   f32 semi_weight(i32 semi)
+   {
+      return pitch_weight[((semi % 12) + 12) % 12];
+   }
+
+   f32 activation_threshold(f32 u, bool cell_start)
+   {
+      f32 lowest = 0.05;
+      f32 slope = 0.8;
+      if (cell_start)
+      {
+         lowest = 0.3;
+         slope = 0.7;
+      }
+      if (u <= lowest) return 0.0;
+      return (u - lowest) / slope;
+   }
+
+   i32 vocab_size(f32 u, i32 scale_size)
+   {
+      i32 n = 7;
+      for (i32 i = 0; i < 7; ++i)
+      {
+         if (n == 7 && u < vocab_cdf[i]) n = i + 1;
+      }
+      if (n > scale_size) n = scale_size;
+      return n;
+   }
+
+   i32 pick_contour()
+   {
+      f32 r = unit(0);
+      i32 picked = -1;
+      for (i32 i = 0; i < 5; ++i)
+      {
+         if (picked < 0)
+         {
+            r = r - contour_weight[i];
+            if (r <= 0.0) picked = i;
+         }
+      }
+      if (picked < 0) picked = 0;
+      return picked;
+   }
+
+   i32 build_vocab(i32 si, i32 want)
+   {
+      i32 n = scale_n[si];
+      for (i32 i = 0; i < 12; ++i)
+      {
+         taken[i] = 0;
+         vocab[i] = 0;
+      }
+      vocab[0] = 0;
+      taken[0] = 1;
+      i32 nv = 1;
+      bool stuck = false;
+      while (!stuck && nv < want && nv < 12)
+      {
+         f32 total = 0.0;
+         for (i32 d = 1; d < n; ++d)
+         {
+            if (taken[d] == 0) total = total + semi_weight(scale_s[si * 12 + d]);
+         }
+         if (total <= 0.0)
+         {
+            stuck = true;
+         }
+         else
+         {
+            f32 r = unit(2) * total;
+            bool done = false;
+            for (i32 d = 1; d < n; ++d)
+            {
+               if (!done && taken[d] == 0)
+               {
+                  r = r - semi_weight(scale_s[si * 12 + d]);
+                  if (r <= 0.0)
+                  {
+                     taken[d] = 1;
+                     vocab[nv] = d;
+                     nv = nv + 1;
+                     done = true;
+                  }
+               }
+            }
+         }
+      }
+      // insertion sort, ascending
+      for (i32 a = 1; a < nv; ++a)
+      {
+         i32 value = vocab[a];
+         i32 b = a - 1;
+         while (b >= 0 && vocab[b] > value)
+         {
+            vocab[b + 1] = vocab[b];
+            b = b - 1;
+         }
+         vocab[b + 1] = value;
+      }
+      return nv;
+   }
+
+   i32 pick_vocab_index(i32 nv)
+   {
+      return (unit(2) * (nv).f32).i32 % nv;
+   }
+
+   void fold_range(i32 si, i32 limit, i32 count)
+   {
+      bool finished = false;
+      for (i32 pass = 0; pass < 6; ++pass)
+      {
+         if (!finished)
+         {
+            i32 lo = 999;
+            i32 hi = -999;
+            for (i32 i = 0; i < count; ++i)
+            {
+               i32 v = semi_of(c_degree[i], c_octave[i], si);
+               if (v < lo) lo = v;
+               if (v > hi) hi = v;
+            }
+            if (hi - lo <= limit)
+            {
+               finished = true;
+            }
+            else
+            {
+               i32 mid = (hi + lo) / 2;
+               bool move_high = (hi - mid) >= (mid - lo);
+               i32 from = lo;
+               i32 delta = 1;
+               if (move_high)
+               {
+                  from = hi;
+                  delta = -1;
+               }
+               bool moved = false;
+               for (i32 i = 0; i < count; ++i)
+               {
+                  if (semi_of(c_degree[i], c_octave[i], si) == from)
+                  {
+                     i32 o = c_octave[i] + delta;
+                     if (o >= -2 && o <= 2)
+                     {
+                        c_octave[i] = o;
+                        moved = true;
+                     }
+                  }
+               }
+               if (!moved) finished = true;
+            }
+         }
+      }
+   }
+
+   void generate(i32 seed_value, i32 si, f32 dens, f32 spread_value, f32 accent_value, f32 slide_value)
+   {
+      i32 length = 64;
+      f32 tie_amount = 0.4;
+      f32 accent_curve = 0.9 * (pow((accent_value).f64, 1.27)).f32;
+
+      i64 s64 = (seed_value).i64 & mask32;
+      if (s64 == (0).i64) s64 = (1).i64;
+      rng[0] = mix_seed(s64, (1398036812).i64);
+      rng[1] = mix_seed(s64, (1414090053).i64);
+      rng[2] = mix_seed(s64, (1346982979).i64);
+      rng[3] = mix_seed(s64, (1329812545).i64);
+      rng[4] = mix_seed(s64, (1094927173).i64);
+      rng[5] = mix_seed(s64, (1397508420).i64);
+
+      for (i32 i = 0; i < 64; ++i)
+      {
+         time_state[i] = 0;
+         p_degree[i] = 0;
+         p_octave[i] = 0;
+         p_accent[i] = 0;
+         p_slide[i] = 0;
+         tie_plan[i] = 0;
+         candidate_at[i] = -1;
+         c_degree[i] = 0;
+         c_octave[i] = 0;
+         c_accent[i] = 0;
+         vocab_shift[i] = 0;
+      }
+
+      i32 cell = 4;
+      if (unit(0) < 0.25) cell = 3;
+      last_contour = pick_contour();
+      i32 want = vocab_size(unit(0), scale_n[si]);
+
+      // Each step gets the Density level at which it appears.
+      i32 forced = 0;
+      for (i32 s = 0; s < length; ++s)
+      {
+         activation[s] = activation_threshold(unit(1), s % cell == 0);
+         if (activation[s] < activation[forced]) forced = s;
+      }
+      f32 tie_chance = fmin(0.9, 2.77 * 0.072 * (tie_amount / 0.4));
+      for (i32 s = 1; s < length; ++s)
+      {
+         f32 chain = 1.0;
+         if (tie_plan[s - 1] != 0) chain = 0.35;
+         if (activation[s - 1] <= activation[s])
+         {
+            if (unit(1) < tie_chance * chain) tie_plan[s] = 1;
+         }
+      }
+      for (i32 s = 0; s < length; ++s)
+      {
+         if (activation[s] <= dens || s == forced)
+         {
+            time_state[s] = 1;
+            if (s > 0 && tie_plan[s] != 0) time_state[s] = 2;
+         }
+      }
+      if (time_state[forced] == 2) time_state[forced] = 1;
+
+      i32 candidate_count = 0;
+      for (i32 s = 0; s < length; ++s)
+      {
+         bool can_appear = activation[s] <= 1.0 || s == forced;
+         bool planned_tie = s > 0 && tie_plan[s] != 0 && s != forced;
+         if (can_appear && !planned_tie)
+         {
+            candidate_at[s] = candidate_count;
+            candidate_count = candidate_count + 1;
+         }
+      }
+
+      vocab_length = build_vocab(si, want);
+      i32 nv = vocab_length;
+      for (i32 i = 0; i < 4; ++i) cell_vocab[i] = 0;
+      if (last_contour == 0)
+      {
+         for (i32 i = 0; i < cell; ++i)
+         {
+            if (i == 0)
+            {
+               cell_vocab[i] = 0;
+            }
+            else
+            {
+               if (unit(2) < 0.45) cell_vocab[i] = 0;
+               else cell_vocab[i] = pick_vocab_index(nv);
+            }
+         }
+      }
+      else if (last_contour == 1 || last_contour == 2)
+      {
+         for (i32 i = 0; i < cell; ++i) cell_vocab[i] = pick_vocab_index(nv);
+         for (i32 a = 0; a < cell; ++a)
+         {
+            for (i32 b = a + 1; b < cell; ++b)
+            {
+               bool swap = vocab[cell_vocab[b]] > vocab[cell_vocab[a]];
+               if (last_contour == 1) swap = vocab[cell_vocab[b]] < vocab[cell_vocab[a]];
+               if (swap)
+               {
+                  i32 t = cell_vocab[a];
+                  cell_vocab[a] = cell_vocab[b];
+                  cell_vocab[b] = t;
+               }
+            }
+         }
+         if (unit(2) < 0.6) cell_vocab[0] = 0;
+      }
+      else if (last_contour == 3)
+      {
+         i32 top = 0;
+         if (nv > 1) top = 1 + (unit(2) * (nv - 1).f32).i32 % (nv - 1);
+         for (i32 i = 0; i < cell; ++i)
+         {
+            cell_vocab[i] = 0;
+            if (i % 2 != 0) cell_vocab[i] = top;
+         }
+      }
+      else
+      {
+         cell_vocab[0] = pick_vocab_index(nv);
+         for (i32 i = 1; i < cell; ++i)
+         {
+            if (unit(2) < 0.4) cell_vocab[i] = cell_vocab[i - 1];
+            else cell_vocab[i] = pick_vocab_index(nv);
+         }
+      }
+
+      for (i32 rep = 1; rep * cell < 64; ++rep)
+      {
+         if (nv > 1)
+         {
+            if (unit(2) < 0.45) vocab_shift[rep] = shift_table[(unit(2) * 6.0).i32 % 6];
+         }
+      }
+
+      f32 two_chance = fmin(fmax((spread_value - 0.35) / 0.65, 0.0), 1.0) * 0.45;
+      f32 accent_start = fmin(0.95, 1.05 * accent_curve);
+      f32 accent_rest = fmin(0.9, 0.95 * accent_curve);
+      for (i32 i = 0; i < 64; ++i)
+      {
+         i32 cell_pos = i % cell;
+         i32 rep = i / cell;
+         i32 vi = (cell_vocab[cell_pos] + vocab_shift[rep]) % nv;
+         if (vi < 0) vi = vi + nv;
+         i32 degree = vocab[vi];
+         if (rep > 0)
+         {
+            if (unit(2) < 0.18) degree = vocab[pick_vocab_index(nv)];
+         }
+         c_degree[i] = degree;
+         f32 jump_chance = spread_value * 0.38;
+         if (cell_pos == 0) jump_chance = spread_value * 0.55;
+         if (unit(3) < jump_chance)
+         {
+            i32 amount = 1;
+            if (unit(3) < two_chance) amount = 2;
+            if (unit(3) < 0.55) c_octave[i] = amount;
+            else c_octave[i] = -amount;
+         }
+         f32 accent_chance = accent_rest;
+         if (cell_pos == 0) accent_chance = accent_start;
+         if (unit(4) < accent_chance) c_accent[i] = 1;
+      }
+
+      fold_range(si, 12 + (floor(spread_value * 24.0 + 0.5)).i32, candidate_count);
+
+      pitch_length = 0;
+      for (i32 s = 0; s < length; ++s)
+      {
+         if (time_state[s] == 1)
+         {
+            i32 c = candidate_at[s];
+            if (c >= 0 && c < candidate_count)
+            {
+               p_degree[pitch_length] = c_degree[c];
+               p_octave[pitch_length] = c_octave[c];
+               p_accent[pitch_length] = c_accent[c];
+               p_slide[pitch_length] = 0;
+               pitch_length = pitch_length + 1;
+            }
+         }
+      }
+
+      // Slides, on their own stream so Slide never changes the notes.
+      i32 event = 0;
+      for (i32 s = 0; s < length; ++s)
+      {
+         event_at[s] = -1;
+         if (time_state[s] == 1)
+         {
+            event_at[s] = event;
+            event = event + 1;
+         }
+      }
+      for (i32 s = 0; s < length; ++s)
+      {
+         i32 here = event_at[s];
+         i32 there = event_at[(s + 1) % length];
+         if (here >= 0 && there >= 0)
+         {
+            i32 leap = semi_of(p_degree[there], p_octave[there], si) - semi_of(p_degree[here], p_octave[here], si);
+            if (leap < 0) leap = -leap;
+            if (leap != 0)
+            {
+               i32 index = leap;
+               if (index > 12) index = 12;
+               if (unit(5) < fmin(0.95, slide_by_leap[index] * 2.0 * slide_value)) p_slide[here] = 1;
+            }
+         }
+      }
+      sanitize();
+   }
+
+   // AcidPatternV4::sanitize for a 64-step pattern.
+   void sanitize()
+   {
+      bool active = false;
+      i32 notes = 0;
+      for (i32 i = 0; i < 64; ++i)
+      {
+         if (time_state[i] == 2 && !active) time_state[i] = 0;
+         if (time_state[i] == 1)
+         {
+            active = true;
+            notes = notes + 1;
+         }
+         else if (time_state[i] == 0)
+         {
+            active = false;
+         }
+      }
+      if (notes == 0)
+      {
+         time_state[0] = 1;
+         notes = 1;
+      }
+      for (i32 i = pitch_length; i < notes; ++i)
+      {
+         p_degree[i] = 0;
+         p_octave[i] = 0;
+         p_accent[i] = 0;
+         p_slide[i] = 0;
+      }
+      pitch_length = notes;
+      for (i32 i = 0; i < 64; ++i)
+      {
+         if (i < pitch_length)
+         {
+            if (p_degree[i] < -24) p_degree[i] = -24;
+            if (p_degree[i] > 24) p_degree[i] = 24;
+            if (p_octave[i] < -2) p_octave[i] = -2;
+            if (p_octave[i] > 2) p_octave[i] = 2;
+         }
+         else
+         {
+            p_degree[i] = 0;
+            p_octave[i] = 0;
+            p_accent[i] = 0;
+            p_slide[i] = 0;
+         }
+      }
+      i32 event = 0;
+      for (i32 s = 0; s < 64; ++s)
+      {
+         if (time_state[s] == 1)
+         {
+            if (event < pitch_length)
+            {
+               // A slide needs the next step to attack.
+               if (p_slide[event] != 0 && time_state[(s + 1) % 64] != 1) p_slide[event] = 0;
+            }
+            event = event + 1;
+         }
+      }
+   }
+
+   // AcidPatternV4::render: the step grid. Rests keep the last pitch.
+   void render()
+   {
+      i32 event = 0;
+      i32 last_degree = 0;
+      i32 last_octave = 0;
+      if (pitch_length > 0)
+      {
+         last_degree = p_degree[0];
+         last_octave = p_octave[0];
+      }
+      bool have_pitch = false;
+      for (i32 s = 0; s < 64; ++s)
+      {
+         g_gate[s] = 0;
+         g_accent[s] = 0;
+         g_slide[s] = 0;
+         g_tie[s] = 0;
+         if (time_state[s] == 1 && event < pitch_length)
+         {
+            last_degree = p_degree[event];
+            last_octave = p_octave[event];
+            have_pitch = true;
+            g_gate[s] = 1;
+            g_accent[s] = p_accent[event];
+            g_slide[s] = p_slide[event];
+            event = event + 1;
+         }
+         else if (time_state[s] == 2 && have_pitch)
+         {
+            g_gate[s] = 1;
+            g_tie[s] = 1;
+         }
+         g_degree[s] = last_degree;
+         g_octave[s] = last_octave;
+      }
+   }
+
+   // ---- playback ----
+
+   i32 clamp_i(i32 x, i32 lo, i32 hi)
+   {
+      if (x < lo) return lo;
+      if (x > hi) return hi;
+      return x;
+   }
+
+   f32 clamp_unit(f32 x)
+   {
+      return fmin(fmax(x, 0.0), 1.0);
+   }
+
+   f64 step_beats(i32 rate_index)
+   {
+      if (rate_index == 0) return 1.0;
+      if (rate_index == 1) return 0.5;
+      if (rate_index == 3) return 0.125;
+      if (rate_index == 4) return 0.75;
+      if (rate_index == 5) return 0.375;
+      if (rate_index == 6) return 0.6666666666666666;
+      if (rate_index == 7) return 0.3333333333333333;
+      if (rate_index == 8) return 0.16666666666666666;
+      return 0.25;
+   }
+
+   // The step boundary comes from Bitwig's beat position at this frame (as polarity's Step
+   // Sequencer does): starting or seeking between boundaries waits for the next one.
+   bool transport_tick(bool playing, f64 host_beat, f64 increment, i32 rate_index, f64 step_length)
+   {
+      f64 delta = host_beat - clock_host_beat;
+      clock_reanchor = !clock_running || rate_index != clock_rate || delta < 0.0 || delta > 4.0 * increment;
+      clock_host_beat = host_beat;
+      clock_running = playing;
+      clock_rate = rate_index;
+      if (!playing) return false;
+      f64 rounding = 0.000000001;
+      i64 tick = (floor((host_beat + rounding) / step_length)).i64;
+      bool due = tick > clock_tick;
+      if (clock_reanchor)
+      {
+         f64 boundary = (tick).f64 * step_length;
+         due = fabs(host_beat - boundary) <= increment + rounding;
+      }
+      if (clock_reanchor || due) clock_tick = tick;
+      return due;
+   }
+
+   i32 step_key(i32 s, i32 si)
+   {
+      i32 base = 24 + 12 * clamp_i(octave, 0, 3) + clamp_i(root, 0, 11);
+      return clamp_i(base + semi_of(g_degree[s], g_octave[s], si), 0, 127);
+   }
+
+   // Note events wait here: only process may send them.
+   void queue_note(bool on, i32 key, f32 velocity)
+   {
+      if (queue_count < 8)
+      {
+         queue_on[queue_count] = 0;
+         if (on) queue_on[queue_count] = 1;
+         queue_key[queue_count] = key;
+         queue_velocity[queue_count] = velocity;
+         queue_count = queue_count + 1;
+      }
+   }
+
+   void note_on(i32 key, bool accented)
+   {
+      f32 velocity = 0.62992126;   // 80 of 127: below ATEK303's accent threshold of 100
+      if (accented) velocity = 1.0;
+      queue_note(true, key, velocity);
+   }
+
+   void note_off(i32 key)
+   {
+      queue_note(false, key, 0.0);
+   }
+
+   void release_held()
+   {
+      if (held_key >= 0) note_off(held_key);
+      held_key = -1;
+      hold_open = false;
+   }
+
+   process
+   {
+      i32 si = clamp_i(scale, 0, 7);
+      if (check_frames <= 0)
+      {
+         i32 seed_value = (floor(seed + 0.5)).i32;
+         if (seed_value < 1) seed_value = 1;
+         f32 dens = clamp_unit(fmax(density, 0.05));
+         f32 spread_value = clamp_unit(spread);
+         f32 accent_value = clamp_unit(accent_amount);
+         f32 slide_value = clamp_unit(slide_amount);
+         if (seed_value != made_seed || si != made_scale || dens != made_density || spread_value != made_spread
+             || accent_value != made_accent || slide_value != made_slide)
+         {
+            generate(seed_value, si, dens, spread_value, accent_value, slide_value);
+            render();
+            made_seed = seed_value;
+            made_scale = si;
+            made_density = dens;
+            made_spread = spread_value;
+            made_accent = accent_value;
+            made_slide = slide_value;
+         }
+         check_frames = 256;
+      }
+      check_frames = check_frames - 1;
+      display_data[0] = (made_seed).f32;
+      display = display_data;
+
+      f64 increment = (beats_per_frame).f64;
+      bool playing = transport_playing && increment > 0.0;
+      f64 distance = step_beats(rate);
+      bool advance = transport_tick(playing, beat_time, increment, rate, distance);
+
+      if (!playing || clock_reanchor) release_held();
+
+      if (held_key >= 0 && !hold_open && beat_time >= release_beat) release_held();
+
+      if (advance)
+      {
+         i32 length = clamp_i(steps, 1, 64);
+         i32 s = ((clock_tick % (length).i64)).i32;
+         if (s < 0) s = s + length;
+         i32 n = (s + 1) % length;
+         bool active = g_gate[s] != 0;
+         bool tie_in = active && g_tie[s] != 0 && held_key >= 0;
+         bool next_active = g_gate[n] != 0;
+
+         if (tie_in)
+         {
+            // The tie holds the note that is already sounding.
+         }
+         else if (active && hold_open && held_key >= 0)
+         {
+            // The previous step slides into this one: the new note starts before the old one ends.
+            i32 key = step_key(s, si);
+            if (key != held_key)
+            {
+               note_on(key, g_accent[s] != 0);
+               note_off(held_key);
+               held_key = key;
+            }
+         }
+         else
+         {
+            release_held();
+            if (active)
+            {
+               held_key = step_key(s, si);
+               note_on(held_key, g_accent[s] != 0 && g_tie[s] == 0);
+            }
+         }
+
+         hold_open = false;
+         if (held_key >= 0)
+         {
+            bool slide_out = active && g_slide[s] != 0 && next_active && !tie_in && g_tie[n] == 0;
+            bool tie_out = active && next_active && g_tie[n] != 0;
+            if (slide_out || tie_out)
+            {
+               hold_open = true;
+            }
+            else
+            {
+               f64 gap = fmax(0.03 * distance, 0.0015 * (EC.samplerate).f64 * increment);
+               f64 hold = distance - gap;
+               if (!tie_in) hold = fmin((clamp_unit(gate_len)).f64 * distance, distance - gap);
+               release_beat = (clock_tick).f64 * distance + hold;
+            }
+         }
+      }
+
+      for (i32 i = 0; i < queue_count; ++i)
+      {
+         send_emplace note_out note
+         {
+            note.type = note.NOTE_OFF;
+            if (queue_on[i] != 0) note.type = note.NOTE_ON;
+            note.channel = 0;
+            note.key = queue_key[i];
+            note.v = queue_velocity[i];
+         }
+      }
+      queue_count = 0;
+   }
+
+   should_process
+   {
+      return true;
+   }
+}

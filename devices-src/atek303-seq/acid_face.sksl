@@ -1,0 +1,27 @@
+const half3 curveColor = half3(.173, .498, 1.);
+// ATEK303 SEQ acid face, written in the same constructs as the ATEK303 osc_display drawing.
+// It paints the panel background first, so the button underneath does not show. audioLow.x is the
+// flash of the last press (1 down to 0): the face turns amber and back to blue.
+uniform float4 audioLow;
+
+float faceShape(float2 p, float px) {
+    float disc = length(p) - 49.5;
+    float2 le = (p - float2(-14., -21.3)) / float2(5.5, 15.2);
+    float2 re = (p - float2(13.7, -21.3)) / float2(5.5, 15.2);
+    float eye = (min(length(le), length(re)) - 1.) * 5.5;
+    float2 q = p - float2(-.5, -3.84);
+    float band = abs(length(q) - 37.88) - 1.85;
+    float smile = max(band, 5.4 - q.y);
+    float shape = max(disc, -min(eye, smile));
+    return 1. - smoothstep(-.6 * px, .6 * px, shape);
+}
+
+half4 main(float2 fragCoord) {
+    float side = min(iResolution.x, iResolution.y);
+    float2 p = (fragCoord - .5 * iResolution.xy) / side * 100.;
+    float px = 100. / side;
+    float line = faceShape(p, px);
+    float flash = clamp(audioLow.x, 0., 1.);
+    half3 ink = curveColor * half(1. - flash) + half3(.992, .604, 0.) * half(flash);
+    return half4(half3(.141, .157, .196) * half(1. - line) + ink * half(line), 1.);
+}

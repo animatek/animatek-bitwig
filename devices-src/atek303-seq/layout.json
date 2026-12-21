@@ -1,0 +1,147 @@
+{
+  "panel": {
+    "width": 73,
+    "height": 53
+  },
+  "sections": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 42,
+      "h": 53,
+      "items": [
+        {
+          "type": "label",
+          "text": "Seed",
+          "x": 1,
+          "y": 1,
+          "w": 10,
+          "h": 4,
+          "color": 1
+        },
+        {
+          "type": "seed",
+          "x": 12,
+          "y": 1,
+          "w": 28,
+          "h": 4,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "DENSITY",
+          "x": 2,
+          "y": 7,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "ACCENT",
+          "x": 21,
+          "y": 7,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "SLIDE",
+          "x": 3,
+          "y": 32,
+          "size": 2,
+          "color": 1
+        },
+        {
+          "type": "knob",
+          "param": "RANGE",
+          "x": 21,
+          "y": 32,
+          "size": 2,
+          "color": 1
+        }
+      ]
+    },
+    {
+      "x": 43,
+      "y": 0,
+      "w": 30,
+      "h": 53,
+      "items": [
+        {
+          "type": "popup",
+          "param": "ROOT",
+          "x": 1,
+          "y": 1,
+          "w": 12,
+          "h": 5,
+          "style": 1,
+          "color": 4
+        },
+        {
+          "type": "popup",
+          "param": "OCTAVE",
+          "x": 14,
+          "y": 1,
+          "w": 14,
+          "h": 5,
+          "style": 1,
+          "color": 4
+        },
+        {
+          "type": "popup",
+          "param": "SCALE",
+          "x": 1,
+          "y": 7,
+          "w": 28,
+          "h": 5,
+          "style": 1,
+          "color": 4
+        },
+        {
+          "type": "popup",
+          "param": "RATE",
+          "x": 1,
+          "y": 13,
+          "w": 13,
+          "h": 5,
+          "style": 1,
+          "color": 4
+        },
+        {
+          "type": "label",
+          "text": "Steps",
+          "x": 15,
+          "y": 13,
+          "w": 7,
+          "h": 5,
+          "color": 4
+        },
+        {
+          "type": "field",
+          "param": "STEPS",
+          "x": 22,
+          "y": 13,
+          "w": 6,
+          "h": 5,
+          "style": 1,
+          "color": 4
+        },
+        {
+          "type": "face",
+          "x": 9,
+          "y": 20,
+          "w": 11,
+          "h": 9
+        },
+        {
+          "type": "knob",
+          "param": "GATE_LEN",
+          "x": 5,
+          "y": 32,
+          "size": 2,
+          "color": 4
+        }
+      ]
+    }
+  ]
+}

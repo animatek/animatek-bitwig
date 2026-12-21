@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "projectId": "animatek.atek303-seq",
+  "name": "ATEK303 SEQ",
+  "version": "0.1.0",
+  "revision": 3,
+  "surface": "device",
+  "target": {"bitwigVersion": "6.1.7", "platform": "linux-x86_64"},
+  "identity": {
+    "uuid": "551b1438-3b6c-4590-8d54-4b137e002c1b",
+    "creator": "Animatek",
+    "category": "Note FX"
+  },
+  "presentation": {
+    "type": "note-fx",
+    "description": "Acid line generator by Animatek, synced to the transport. The pattern generator of the ATEK303 SEQ VCV module: a seed and character controls give a 64-step line; accents go out as velocity 127 and slides as overlapping notes, as ATEK303 reads them.",
+    "tags": "303 acid sequencer pattern generator animatek"
+  },
+  "sources": {"nitro": ["atek303_seq.nitro", "atek303_seq_roll.nitro"]},
+  "output": {
+    "path": "build/linux-6.1.7/ATEK303 SEQ.bwdevice",
+    "libraryPath": "ATEK303 SEQ.bwdevice"
+  }
+}

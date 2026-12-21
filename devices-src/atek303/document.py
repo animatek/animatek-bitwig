@@ -460,9 +460,10 @@ def validate_layout(layout):
                                  f"(0-{ranges[kind] - 1}); los estilos sin probar van al Lab")
 
 
-def main_panel(layout, ref_of, note_fx_ref, fx_ref, drawing_refs, mod_ref=None, extra_chains=None):
+def main_panel(layout, ref_of, note_fx_ref, fx_ref, drawing_refs, mod_ref=None, extra_chains=None, custom=None):
     """The panel, from layout.json (edited with tools/panel_editor.py). extra_chains: more nested
-    chains by identifier, for layout items of type "chain"."""
+    chains by identifier, for layout items of type "chain". custom: item types of one device, as
+    {type: function(item) -> list of panel items}."""
     validate_layout(layout)
     specs = {spec[2]: spec for spec in PARAMETERS}
     chains = {"NOTE_FX": note_fx_ref, "FX": fx_ref, **(extra_chains or {})}
@@ -502,9 +503,15 @@ def main_panel(layout, ref_of, note_fx_ref, fx_ref, drawing_refs, mod_ref=None, 
             return image(it["icon"], x, y, w or 3, h or 3, it.get("color"))
         if kind == "modsource":
             return mapping_source(mod_ref, x, y, w or 4, h or 3, it.get("color"))
+        if custom and kind in custom:
+            return custom[kind](it)
         raise ValueError(f"layout.json: unknown item type {kind!r}")
 
-    sections = [section([build(it) for it in sec["items"]], sec["x"], sec["y"], sec["w"], sec["h"])
+    def flat(it):
+        built = build(it)
+        return built if isinstance(built, list) else [built]
+
+    sections = [section([piece for it in sec["items"] for piece in flat(it)], sec["x"], sec["y"], sec["w"], sec["h"])
                 for sec in layout["sections"]]
     grid = obj(1681, "grid_panel_item", {
         "layout_settings#6226": v("NullObject"),

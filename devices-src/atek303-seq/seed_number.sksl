@@ -1,0 +1,47 @@
+const half3 curveColor = half3(.992, .604, 0.);
+// ATEK303 SEQ seed: the whole number in seven segments, over the native field, written in the same
+// constructs as the ATEK303 osc_display drawing. audioLow.x is the seed the engine plays.
+uniform float4 audioLow;
+
+float seg(float2 p, float ax, float ay, float bx, float by) {
+    float2 a = float2(ax, ay);
+    float2 ba = float2(bx, by) - a;
+    float2 pa = p - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), .15, .85);
+    return length(pa - ba * h);
+}
+
+float digitDistance(float2 p, float d) {
+    float r = 9.;
+    if (d != 1. && d != 4.) r = min(r, seg(p, 0., 0., 1., 0.));
+    if (d != 5. && d != 6.) r = min(r, seg(p, 1., 0., 1., 1.));
+    if (d != 2.) r = min(r, seg(p, 1., 1., 1., 2.));
+    if (d != 1. && d != 4. && d != 7.) r = min(r, seg(p, 0., 2., 1., 2.));
+    if (d == 0. || d == 2. || d == 6. || d == 8.) r = min(r, seg(p, 0., 1., 0., 2.));
+    if (d != 1. && d != 2. && d != 3. && d != 7.) r = min(r, seg(p, 0., 0., 0., 1.));
+    if (d != 0. && d != 1. && d != 7.) r = min(r, seg(p, 0., 1., 1., 1.));
+    return r;
+}
+
+float digitInk(float2 fragCoord, float value, float power, float k, float scale, float right, float top) {
+    if (value < power && k > 0.) return 0.;
+    float d = floor(value / power) - 10. * floor(value / (10. * power));
+    float2 origin = float2(right - (k + 1.) * 1.75 * scale + .3 * scale, top);
+    float2 p = (fragCoord - origin) / scale;
+    if (p.x < -.5 || p.x > 1.5 || p.y < -.5 || p.y > 2.5) return 0.;
+    float dist = digitDistance(p, d);
+    return 1. - smoothstep(.13 - .6 / scale, .13 + .6 / scale, dist);
+}
+
+half4 main(float2 fragCoord) {
+    float value = floor(max(audioLow.x, 1.) + .5);
+    float h = iResolution.y;
+    float scale = .31 * h;
+    float right = iResolution.x - .12 * h;
+    float top = .19 * h;
+    float line = digitInk(fragCoord, value, 1., 0., scale, right, top);
+    line = max(line, digitInk(fragCoord, value, 10., 1., scale, right, top));
+    line = max(line, digitInk(fragCoord, value, 100., 2., scale, right, top));
+    line = max(line, digitInk(fragCoord, value, 1000., 3., scale, right, top));
+    return half4(half3(.141, .157, .196) * half(1. - line) + curveColor * half(line), 1.);
+}

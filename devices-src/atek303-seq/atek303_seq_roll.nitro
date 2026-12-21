@@ -1,0 +1,37 @@
+// The acid face of ATEK303 SEQ: each press writes a new random Seed (1-9999), as GENERATE does on
+// the VCV module, so the panel shows the seed of the pattern that plays. It reads no parameter, so the write
+// makes no feedback loop. The randomness comes from the time since the device loaded, through a
+// Park-Miller generator. The face output flashes on each press.
+component atek303_seq_roll
+{
+   i32 state = 20261221;
+   i32 frames = 0;
+   f32 flash = 0.0;
+   f32<4> face_data;
+
+   event_outport f32 seed;
+   audio_outport f32<4> face;
+
+   event_inport void generate
+   {
+      i32 mixed = (state + frames) % 2147483646;
+      if (mixed < 0) mixed = mixed + 2147483646;
+      state = (((mixed + 1).i64 * (48271).i64) % (2147483647).i64).i32;
+      state = (((state).i64 * (48271).i64) % (2147483647).i64).i32;
+      flash = 1.0;
+      send seed ((state % 9999) + 1).f32;
+   }
+
+   process
+   {
+      frames = (frames + 1) % 1000003;
+      flash = flash * 0.99993;   // about 0.3 s at 48 kHz
+      face_data[0] = flash;
+      face = face_data;
+   }
+
+   should_process
+   {
+      return true;
+   }
+}

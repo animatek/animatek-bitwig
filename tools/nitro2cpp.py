@@ -15,12 +15,12 @@ from __future__ import annotations
 import re
 import sys
 
-TYPES = {"f64": "double", "f32": "float", "i32": "int32_t", "bool": "bool"}
+TYPES = {"f64": "double", "f32": "float", "i32": "int32_t", "i64": "int64_t", "bool": "bool"}
 
 
 def convert_casts(text: str) -> str:
     """(expr).f64 -> ((double)(expr)), innermost first."""
-    pattern = re.compile(r"\)\.(f64|f32|i32)\b")
+    pattern = re.compile(r"\)\.(f64|f32|i32|i64)\b")
     while True:
         m = pattern.search(text)
         if not m:
@@ -42,6 +42,8 @@ def convert_casts(text: str) -> str:
 
 def translate(src: str) -> str:
     src = re.sub(r"//[^\n]*", "", src)
+    # A Note FX pass-through handler (`{ send note_out note_thru; }`) has nothing to run here.
+    src = re.sub(r"event_inport NoteEvent (\w+) \{ send \w+ \w+; \}", "", src)
     # the NoteEvent handler
     m = re.search(r"event_inport NoteEvent (\w+)\s*\{", src)
     if m:
@@ -58,16 +60,31 @@ def translate(src: str) -> str:
         # which as `int32_t key = key;` would read itself, uninitialised.
         body = body.replace(f"{name}.key", "event_key").replace(f"{name}.v", "velocity")
         src = src[:m.start()] + "void note_event(bool is_on, int32_t event_key, double velocity) {" + body + "}" + src[i:]
+    # Note FX pieces: a pass-through handler, note outputs (collected in `sent`) and the
+    # transport inputs.
+    src = re.sub(r"event_outport NoteEvent (\w+);",
+                 r"struct Sent { int type, channel, key; float v; static const int NOTE_ON = 1, NOTE_OFF = 2; };"
+                 r" std::vector<Sent> \1;", src)
+    src = re.sub(r"send_emplace (\w+) (\w+)\s*\{", r"{ Sent \2{}; struct Push { std::vector<Sent>& to; Sent& e;"
+                 r" ~Push() { to.push_back(e); } } push_\2{\1, \2};", src)
+    src = re.sub(r"value_inport (\w+) (\w+) = ([^;]+);", lambda m: f"{TYPES[m.group(1)]} {m.group(2)} = {m.group(3)};", src)
+    src = re.sub(r"audio_inport f64 (\w+);", r"double \1 = 0;", src)
+    src = re.sub(r"\(EC\.samplerate\)\.f64", "sample_rate", src)
+    src = re.sub(r"\bshould_process\s*\{[^}]*\}", "", src)
     src = re.sub(r"value_inport (\w+) (\w+);", lambda m: f"{TYPES[m.group(1)]} {m.group(2)} = 0;", src)
     src = re.sub(r"audio_inport f32 (\w+)( = [^;]+)?;", lambda m: f"float {m.group(1)}{m.group(2) or ' = 0'};", src)
     src = re.sub(r"audio_inport (\w+);", r"float \1[2] = {0, 0};", src)      # stereo input
+    vector_out = re.findall(r"audio_outport f32<\d+> (\w+);", src)
     src = re.sub(r"audio_outport f32<\d+> (\w+);", r"float \1[4];", src)
+    for name in vector_out:   # `port = member;` copies the four lanes
+        src = re.sub(rf"\b{name} = (\w+);", rf"for (int lane = 0; lane < 4; ++lane) {name}[lane] = \1[lane];", src)
+    src = re.sub(r"^(\s*)f32<(\d+)> (\w+);", r"\1float \3[\2] = {};", src, flags=re.M)
     src = re.sub(r"audio_outport f32 (\w+);", r"float \1;", src)
     stereo_out = re.findall(r"audio_outport (\w+);", src)
     src = re.sub(r"audio_outport (\w+);", r"float \1[2];", src)
     for name in stereo_out:   # `port = vector;` copies both channels
         src = re.sub(rf"\b{name} = (\w+);", rf"{name}[0] = \1[0]; {name}[1] = \1[1];", src)
-    src = re.sub(r"\b(f64|f32|i32|bool)\[(\d+)\] (\w+);", lambda m: f"{TYPES[m.group(1)]} {m.group(3)}[{m.group(2)}] = {{}};", src)
+    src = re.sub(r"\b(f64|f32|i32|i64|bool)\[(\d+)\] (\w+);", lambda m: f"{TYPES[m.group(1)]} {m.group(3)}[{m.group(2)}] = {{}};", src)
     src = re.sub(r"\bf32<> (\w+) = ([A-Za-z_]\w*);", r"float \1[2] = {\2[0], \2[1]};", src)  # copy a port
     src = re.sub(r"\bf32<> (\w+) = [^;]+;", r"float \1[2] = {0, 0};", src)
     src = re.sub(r"\(EC\.samplerate\)\.f64", "sample_rate", src)
@@ -75,13 +92,13 @@ def translate(src: str) -> str:
     for k, v in TYPES.items():
         src = re.sub(rf"\b{k}\b", v, src)
     src = re.sub(r"^component (\w+)\s*\{", r"struct \1 {\n    double sample_rate = 48000.0;", src, flags=re.M)
-    src = re.sub(r"\n    init\s*\n", "\n    void init()\n", src)
-    src = re.sub(r"\n    process\s*\n", "\n    void process()\n", src)
+    src = re.sub(r"\n( +)init\s*\n", r"\n\1void init()\n", src)
+    src = re.sub(r"\n( +)process\s*\n", r"\n\1void process()\n", src)
     # Structs declared inside the component keep working; close the struct.
     src = src.rstrip()
     assert src.endswith("}")
     src = src + ";\n"
-    header = "#pragma once\n#include <cmath>\n#include <cstdint>\nusing namespace std;\n"
+    header = "#pragma once\n#include <cmath>\n#include <cstdint>\n#include <vector>\nusing namespace std;\n"
     return header + src
 
 
