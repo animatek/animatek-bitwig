@@ -35,7 +35,7 @@ Por eso hay una 6.1.7 aparte, sacada del .deb de bitwig.com sin instalar nada en
 
 | Carpeta | Que es | En Git |
 | --- | --- | --- |
-| `apps/` | `Patchbay-Launcher/` (0.9.7) y `BML-<ver>-linux/` (Patchbay a pelo). Bajados de sus releases. | no |
+| `apps/` | `Patchbay-Launcher/` (0.9.20 desde el 2026-12-21; la 0.9.7 al lado, en `Patchbay-Launcher-0.9.7/`) y `BML-<ver>-linux/` (Patchbay a pelo). Bajados de sus releases. | no |
 | `terceros/` | Clones de referencia: `Patchbay` (loader, modkit, guia en `docs/sdk/`), `Mods`, `patchbay-launcher`, `polarity/bitwig-mods` y `polarity/bitwig-devices`. | no |
 | `mods/` | Nuestros mods (cuando los haya). | si |
 | `themes/animatek/` | Tema **Animatek** (paleta de la web y de VCV). Se retoca en `generar.py` y `./instalar.sh` lo genera y lo copia a `components/animatek` de la Patchbay activa; luego reiniciar Bitwig desde Patchbay. | si |
