@@ -1,16 +1,16 @@
 # Animatek for Bitwig
 
-Instruments, audio effects, Grid modules and a theme for Bitwig Studio by Animatek. The downloads are previews for **Bitwig Studio 6.1.7 on Linux (x86-64)** and load through Patchbay. [Animatek](https://animatek.net) · [Bitwig Studio](https://www.bitwig.com) · [Patchbay](https://github.com/shaboogen-dev/Patchbay) · [Changelog](CHANGELOG.md)
+Instruments, audio effects, Grid modules and a theme for Bitwig Studio by Animatek. The downloads are previews built with **Bitwig Studio 6.1.7 on Linux (x86-64)**, and the devices also load in **6.1.10**; they load through Patchbay. [Animatek](https://animatek.net) · [Bitwig Studio](https://www.bitwig.com) · [Patchbay](https://github.com/shaboogen-dev/Patchbay) · [Changelog](CHANGELOG.md)
 
 ## Downloads
 
 | Download | Version | Type | What it does |
 |---|---|---|---|
-| [ATEK303](devices/ATEK303.bwdevice) | 0.6.0 | Instrument | Monophonic acid bass synth with a modelled diode-ladder filter. Notes at MIDI velocity 100 or above trigger accents. Overlapping notes slide. |
-| [Atek Macro Synth](devices/Atek%20Macro%20Synth.bwdevice) | 0.11.0 | Instrument | All 24 Plaits engines, including wavetable, speech, percussion and six-operator FM with three DX7 patch banks. Each engine has a panel icon. Includes an internal decay envelope, low-pass gate, AUX crossfade and stereo detune. |
-| [Atek Resonator](devices/Atek%20Resonator.bwdevice) | 0.4.1 | Instrument | Note-triggered resonator based on Rings. It has six models, one to four voices, separate ODD and EVEN FX chains and a width control. |
-| [Atek Resonator FX](devices/Atek%20Resonator%20FX.bwdevice) | 0.1.0 | Audio effect | Uses incoming audio to excite the same six models as the instrument. Includes the ODD and EVEN FX chains, width and a dry/wet mix. |
-| [ATEK303 Accent Env (AD303)](devices/ATEK303%20Accent%20Env.bwmodule) | 0.5.1 | Grid module | 303-style attack/decay envelope with a Gate pre-cord, Accent CV, a stereo VCA and a separate accent sweep output. The display shows normal notes in green and accented notes in white. |
+| [ATEK303](devices/ATEK303.bwdevice) | 0.6.1 | Instrument | Monophonic acid bass synth with a modelled diode-ladder filter. Notes at MIDI velocity 100 or above trigger accents. Overlapping notes slide. |
+| [Atek Macro Synth](devices/Atek%20Macro%20Synth.bwdevice) | 0.11.1 | Instrument | All 24 Plaits engines, including wavetable, speech, percussion and six-operator FM with three DX7 patch banks. Each engine has a panel icon. Includes an internal decay envelope, low-pass gate, AUX crossfade and stereo detune. |
+| [Atek Resonator](devices/Atek%20Resonator.bwdevice) | 0.4.2 | Instrument | Note-triggered resonator based on Rings. It has six models, one to four voices, separate ODD and EVEN FX chains and a width control. |
+| [Atek Resonator FX](devices/Atek%20Resonator%20FX.bwdevice) | 0.1.1 | Audio effect | Uses incoming audio to excite the same six models as the instrument. Includes the ODD and EVEN FX chains, width and a dry/wet mix. |
+| [ATEK303 Accent Env (AD303)](devices/ATEK303%20Accent%20Env.bwmodule) | 0.5.2 | Grid module | 303-style attack/decay envelope with a Gate pre-cord, Accent CV, a stereo VCA and a separate accent sweep output. The display shows normal notes in green and accented notes in white. |
 | [Animatek](themes/animatek) | 0.1.0 | Theme | Slate greys, Animatek blue, amber modulation and automation, a cyan transport display and a steel-blue Hitech meter. |
 
 ## Install with Patchbay Launcher

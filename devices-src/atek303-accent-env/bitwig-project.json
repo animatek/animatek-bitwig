@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "projectId": "animatek.atek303-accent-env",
   "name": "Atek 303 Accent Env",
-  "version": "0.5.1",
-  "revision": 12,
+  "version": "0.5.2",
+  "revision": 13,
   "surface": "grid-module",
   "target": {"bitwigVersion": "6.1.7", "platform": "linux-x86_64"},
   "identity": {
