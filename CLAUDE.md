@@ -166,6 +166,11 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   Multiband FX-4 de polarity, `terceros/bitwig-devices/Bitwig-6.1.7`). Los puertos estereo se declaran
   `audio_inport odd;`. `build.py` de atek-resonator compila varios `.nitro` (lista en
   `sources.nitro`). Probado el 2026-12-02 con las cadenas Odd y Even de Atek Resonator.
+- **ATEK303 SEQ** (`devices-src/atek303-seq/`, publicado el 2026-12-21): Note FX con el generador del
+  SEQ de VCV (`UZZ-VCV-RACK/src/AcidPattern.hpp`, mismo autor). `test/run.sh` lo compara patron a patron
+  con ese C++ (necesita el repo de VCV al lado). La carita escribe la Seed (decimal ajustable, unico tipo
+  que un Nitro puede escribir) y la Seed se pinta entera con SkSL encima del campo. Los dibujos que
+  funcionan estan escritos como `atek303/osc_display.sksl`, con `curveColor` en la primera linea.
 - **Un device tambien se copia dentro del proyecto** (2026-12-21, ATEK303 SEQ): al abrir un proyecto
   guardado sale la copia vieja, no el `.bwdevice` recien construido. Para ver un cambio hay que
   **borrar el device y volver a meterlo** (o probar en un proyecto nuevo). Antes de dar por malo un

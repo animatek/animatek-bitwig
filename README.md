@@ -7,6 +7,7 @@ Instruments, audio effects, Grid modules and a theme for Bitwig Studio by Animat
 | Download | Version | Type | What it does |
 |---|---|---|---|
 | [ATEK303](devices/ATEK303.bwdevice) | 0.6.1 | Instrument | Monophonic acid bass synth with a modelled diode-ladder filter. Notes at MIDI velocity 100 or above trigger accents. Overlapping notes slide. |
+| [ATEK303 SEQ](devices/ATEK303%20SEQ.bwdevice) | 0.1.0 | Note FX | Acid line generator synced to the transport, with the pattern generator of the ATEK303 SEQ VCV module. Seed and character controls shape a pattern of up to 64 steps; the acid face picks a random Seed. Accents go out as velocity 127 and slides as overlapping notes, so ATEK303 plays them as the 303 does. |
 | [Atek Macro Synth](devices/Atek%20Macro%20Synth.bwdevice) | 0.11.1 | Instrument | All 24 Plaits engines, including wavetable, speech, percussion and six-operator FM with three DX7 patch banks. Each engine has a panel icon. Includes an internal decay envelope, low-pass gate, AUX crossfade and stereo detune. |
 | [Atek Resonator](devices/Atek%20Resonator.bwdevice) | 0.4.2 | Instrument | Note-triggered resonator based on Rings. It has six models, one to four voices, separate ODD and EVEN FX chains and a width control. |
 | [Atek Resonator FX](devices/Atek%20Resonator%20FX.bwdevice) | 0.1.1 | Audio effect | Uses incoming audio to excite the same six models as the instrument. Includes the ODD and EVEN FX chains, width and a dry/wet mix. |
@@ -48,6 +49,7 @@ Set up the Nitro toolchain described in [CLAUDE.md](CLAUDE.md) first. Run these 
 | Device | Build command |
 |---|---|
 | ATEK303 | `python devices-src/atek303/build.py` |
+| ATEK303 SEQ | `python devices-src/atek303-seq/build.py` |
 | Atek Macro Synth | `python devices-src/atek-macro/build.py` |
 | Atek Resonator | `python devices-src/atek-resonator/build.py` |
 | Atek Resonator FX | `python devices-src/atek-resonator-fx/build.py` |

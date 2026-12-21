@@ -6,11 +6,11 @@ Add user-visible changes under **Unreleased** as they land. When publishing an u
 
 ## Unreleased
 
+## 2026-12-21
+
 ### Added
 
-- **ATEK303 SEQ 0.1.0** (in development, not yet in `devices/`) — A Note FX that generates acid lines in time with the transport, with the pattern generator of the ATEK303 SEQ VCV module: Seed, Density, Accent, Slide, Range, Root, Scale, Octave, Rate, Steps (up to 64) and Gate. Clicking the acid face picks a random Seed (1-9999), as GENERATE does on the VCV module, and the Seed field shows it. Accents go out as velocity 127 (80 otherwise) and slides as overlapping notes, which ATEK303 plays as accent and slide.
-
-## 2026-12-21
+- **ATEK303 SEQ 0.1.0** — A Note FX that generates acid lines in time with the transport, with the pattern generator of the ATEK303 SEQ VCV module: Seed, Density, Accent, Slide, Range, Root, Scale, Octave, Rate, Steps (up to 64) and Gate. Clicking the acid face picks a random Seed (1-9999), as GENERATE does on the VCV module, and the Seed field shows it. Accents go out as velocity 127 (80 otherwise) and slides as overlapping notes, which ATEK303 plays as accent and slide.
 
 ### Fixed
 
