@@ -2,7 +2,8 @@
 """Panel editor for our Bitwig devices and Grid modules.
 
 Serves tools/panel_editor.html on http://127.0.0.1:4310 (this machine only) and edits the
-device's layout.json. "Save & build" writes layout.json and runs the device's build.py, which
+device's layout.json. Every folder of devices-src/ with a layout.json and a document.py is offered
+in the editor's device menu; the one given on the command line opens first. "Save & build" writes layout.json and runs the device's build.py, which
 copies the result into the Patchbay test folder; then restart Bitwig from Patchbay.
 
     tools/panel_editor.py                       # ATEK303 (devices-src/atek303)
@@ -40,7 +41,9 @@ def icon_names() -> list[str]:
 def load_panel(workspace: Path):
     """Read parameter metadata and any Grid-specific panel validation."""
     sys.path[:0] = [str(BLUEPRINT), str(BLUEPRINT / "scripts"), str(workspace), str(workspace.parent)]
-    spec = spec_from_file_location("panel_document", workspace / "document.py")
+    # One module name per device, so two documents never share an entry in sys.modules.
+    module_name = "panel_document_" + "".join(c if c.isalnum() else "_" for c in workspace.name)
+    spec = spec_from_file_location(module_name, workspace / "document.py")
     document = module_from_spec(spec)
     spec.loader.exec_module(document)
     units = getattr(document, "PARAMETER_UNITS", {})
@@ -63,8 +66,45 @@ def load_panel(workspace: Path):
     return metadata, getattr(document, "validate_layout", None)
 
 
-def make_handler(workspace: Path, metadata: dict, validate=None):
-    layout_file = workspace / "layout.json"
+def find_devices() -> dict[str, Path]:
+    """The editable devices: folders of devices-src/ with a layout.json and a document.py."""
+    root = REPO / "devices-src"
+    return {d.name: d for d in sorted(root.iterdir())
+            if (d / "layout.json").is_file() and (d / "document.py").is_file()}
+
+
+class Devices:
+    """The devices on offer, each loaded (document.py imported) the first time it is asked for."""
+
+    def __init__(self, first: Path):
+        self.paths = find_devices()
+        self.paths.setdefault(first.name, first)
+        self.first = first.name
+        self.loaded: dict[str, tuple[dict, object]] = {}
+        self.lock = Lock()
+
+    def menu(self) -> list[dict]:
+        names = []
+        for ident, path in self.paths.items():
+            try:
+                name = json.loads((path / "bitwig-project.json").read_text(encoding="utf-8"))["name"]
+            except (OSError, ValueError, KeyError):
+                name = ident
+            names.append({"id": ident, "name": name})
+        return names
+
+    def get(self, ident: str | None):
+        """(workspace, metadata, validate) for a device id from the menu; KeyError for any other."""
+        ident = ident or self.first
+        workspace = self.paths[ident]
+        with self.lock:
+            if ident not in self.loaded:
+                self.loaded[ident] = load_panel(workspace)
+        metadata, validate = self.loaded[ident]
+        return workspace, metadata, validate
+
+
+def make_handler(devices: Devices):
     page = Path(__file__).with_name("panel_editor.html")
     save_lock = Lock()
 
@@ -80,11 +120,27 @@ def make_handler(workspace: Path, metadata: dict, validate=None):
             self.end_headers()
             self.wfile.write(body)
 
+        def device(self, path):
+            """The device named by ?device= (the first one without it), or None after a 404 or 500."""
+            ident = parse_qs(path.query).get("device", [None])[0]
+            try:
+                return devices.get(ident)
+            except KeyError:
+                self.send(404, json.dumps({"error": f"no such device: {ident}"}).encode())
+            except Exception as exc:   # a document.py that does not import: say so in the editor
+                self.send(500, json.dumps({"error": f"{ident}: document.py: {exc}"}).encode())
+            return None
+
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
+            path = urlsplit(self.path)
+            if path.path in ("/", "/index.html"):
                 self.send(200, page.read_bytes(), "text/html; charset=utf-8")
-            elif self.path == "/api/layout":
-                self.send(200, layout_file.read_bytes())
+            elif path.path == "/api/devices":
+                self.send(200, json.dumps({"devices": devices.menu(), "first": devices.first}).encode())
+            elif path.path == "/api/layout":
+                found = self.device(path)
+                if found:
+                    self.send(200, (found[0] / "layout.json").read_bytes())
             elif self.path == "/api/icons":
                 self.send(200, json.dumps(icon_names()).encode())
             elif self.path.startswith("/icon/"):
@@ -96,8 +152,10 @@ def make_handler(workspace: Path, metadata: dict, validate=None):
                     self.send(200, path.read_bytes(), "image/svg+xml")
                 else:
                     self.send(404, b'{"error": "no such icon"}')
-            elif self.path == "/api/params":
-                self.send(200, json.dumps(metadata).encode())
+            elif path.path == "/api/params":
+                found = self.device(path)
+                if found:
+                    self.send(200, json.dumps(found[1]).encode())
             else:
                 self.send(404, b'{"error": "not found"}')
 
@@ -122,6 +180,11 @@ def make_handler(workspace: Path, metadata: dict, validate=None):
                 return self.send(404, b'{"error": "not found"}')
             if not self.same_origin():
                 return self.send(403, b'{"error": "solo desde el propio editor"}')
+            found = self.device(path)
+            if not found:
+                return
+            workspace, _metadata, validate = found
+            layout_file = workspace / "layout.json"
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 layout = json.loads(self.rfile.read(length))
@@ -158,8 +221,9 @@ def main() -> int:
     if not (workspace / "layout.json").is_file():
         print(f"No layout.json in {workspace}", file=sys.stderr)
         return 1
-    metadata, validate = load_panel(workspace)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(workspace, metadata, validate))
+    devices = Devices(workspace)
+    devices.get(None)   # the first device's document.py fails here, not in the browser
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(devices))
     url = f"http://127.0.0.1:{server.server_port}/"
     print(f"Panel editor for {workspace.name}: {url}  (Ctrl+C to stop)", flush=True)
     if not args.no_browser:

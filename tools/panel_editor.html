@@ -75,6 +75,7 @@
 <body>
 <header>
   <h1 id="title">Panel Editor</h1>
+  <select id="device" title="Device o módulo a editar"></select>
   <button id="undo" title="Ctrl+Z">Deshacer</button>
   <button id="addsection">+ Sección</button>
   <label style="display:flex;gap:6px;align-items:center;color:var(--muted)">Panel
@@ -120,6 +121,9 @@ const STYLE_HINTS = {
   toggle: "0 botón · 1 display · 2 sin borde · 3 dentro del display · 4 casilla (sin icono)",
 };
 let layout = null, params = [], grid = false, jacks = {}, sel = null, history = [], Z = 7, drag = null;
+let device = null, saved = null;   // the device being edited, and its layout as last loaded or saved
+const query = () => `device=${encodeURIComponent(device)}`;
+const unsaved = () => layout !== null && JSON.stringify(layout) !== saved;
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
@@ -570,9 +574,11 @@ async function save(build) {
   status(build ? "Guardando y construyendo…" : "Guardando…");
   $("save").disabled = $("build").disabled = true;
   try {
-    const r = await fetch(`/api/save${build ? "?build=1" : ""}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(layout) });
+    const sent = JSON.stringify(layout);
+    const r = await fetch(`/api/save?${query()}${build ? "&build=1" : ""}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(layout) });
     const out = await r.json();
     if (!r.ok) { status("Error: " + out.error); return; }
+    saved = sent;
     if (!build) { status("Guardado en layout.json."); return; }
     status(out.build_ok ? "Construido. Reinicia Bitwig desde Patchbay para verlo." : "La construcción falló:\n" + out.build_output);
   } catch (error) {
@@ -610,20 +616,43 @@ $("addsection").onclick = () => {
 };
 stage.addEventListener("mousedown", (e) => { if (e.target === stage) { sel = null; render(); } });
 
-(async () => {
-  const [l, p] = await Promise.all([fetch("/api/layout").then((r) => r.json()), fetch("/api/params").then((r) => r.json())]);
-  layout = l; params = p.params; grid = Boolean(p.grid); jacks = p.jacks || {};
-  if (grid) {
-    $("addsection").hidden = true;
-    $("pw").max = $("ph").max = 255;
-    Z = 9;
-    $("zoom").value = Z;
-    sel = {s: 0, i: null};
-  }
-  $("title").textContent = `Panel Editor · ${p.device}`;
-  document.title = `Panel Editor · ${p.device}`;
+async function load(ident) {
+  status("Cargando…");
+  const ask = `device=${encodeURIComponent(ident)}`;
+  const [lr, pr] = await Promise.all([fetch(`/api/layout?${ask}`), fetch(`/api/params?${ask}`)]);
+  const [l, p] = await Promise.all([lr.json(), pr.json()]);
+  if (!lr.ok || !pr.ok) { status("Error: " + (l.error || p.error)); $("device").value = device ?? ""; return; }
+  device = ident; layout = l; saved = JSON.stringify(l); params = p.params; grid = Boolean(p.grid); jacks = p.jacks || {};
+  history = []; drag = null; sel = grid ? {s: 0, i: null} : null;
+  // a Grid module has one flat panel and a finer zoom; a device, sections
+  $("addsection").hidden = grid;
+  $("pw").max = grid ? 255 : 400;
+  $("ph").max = grid ? 255 : 120;
+  Z = grid ? 9 : 7;
+  $("zoom").value = Z;
+  $("device").value = ident;
+  const name = $("device").selectedOptions[0]?.textContent || p.device;
+  $("title").textContent = `Panel Editor · ${name}`;
+  document.title = `Panel Editor · ${name}`;
+  window.history.replaceState(null, "", `#${ident}`);
   status("Listo. Mueve con el ratón o las flechas.");
   render();
+}
+
+$("device").onchange = (e) => {
+  if (unsaved() && !confirm("Hay cambios sin guardar en este panel. ¿Cambiar de device y perderlos?")) {
+    e.target.value = device;
+    return;
+  }
+  load(e.target.value);
+};
+window.addEventListener("beforeunload", (e) => { if (unsaved()) e.preventDefault(); });
+
+(async () => {
+  const menu = await fetch("/api/devices").then((r) => r.json());
+  $("device").innerHTML = menu.devices.map((d) => `<option value="${htmlText(d.id)}">${htmlText(d.name)}</option>`).join("");
+  const wanted = decodeURIComponent(location.hash.slice(1));
+  await load(menu.devices.some((d) => d.id === wanted) ? wanted : menu.first);
 })();
 </script>
 </body>

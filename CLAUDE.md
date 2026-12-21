@@ -16,20 +16,26 @@ Al publicar, mueve las entradas correspondientes a la fecha de publicación con 
 Al terminar algo relevante: `cambios apuntar "Bitwig-Mods" "<que cambio, verificacion, commit>" -a <agente>`.
 Nunca editar `/mnt/SPEED/CODE/CHANGELOG.md` a mano.
 
-## Version de Bitwig: la 6.1.7, no la tuya de diario
+## Version de Bitwig: Patchbay corre la 6.1.10 (desde el 2026-12-21)
 
-Patchbay solo trae mapas para 6.0, 6.0.11, 6.1-6.1.4 y **6.1.7**. La de diario de Javier es la
-**6.1.10** y no la reconoce (el sha256 de su `bitwig.jar` no esta en `maps/*/builds.json`).
-Por eso hay una 6.1.7 aparte, sacada del .deb de bitwig.com sin instalar nada en el sistema:
+Hasta el 2026-12-21 Patchbay solo tenia mapas hasta la 6.1.7, y se usaba una 6.1.7 aparte. La
+release `maps` de shaboogen-dev/Patchbay (2026-12-07, mapper 2.0.0-dev.15) trae `linux-6.1.10`, cuyo
+sha256 coincide con el `bitwig.jar` de `~/Bitwig-Studio-6.1.10`, la de diario de Javier.
 
-- `~/Bitwig-Studio-6.1.7/opt/bitwig-studio/bitwig-studio` — la que usa Patchbay.
-- `~/.config/bml/bml.properties` — `bitwig.executable` apunta ahi. El launcher tambien saca
-  de ahi su Java (el de Bitwig).
+- `~/.config/bml/bml.properties` — `bitwig.executable` apunta a
+  `~/Bitwig-Studio-6.1.10/opt/bitwig-studio/bitwig-studio` (la de antes, en `bml.properties.6.1.7.bak`).
+  El launcher tambien saca de ahi su Java (el de Bitwig).
+- El mapa `linux-6.1.10-map1` esta en `maps/` de la instalacion de Patchbay. Trae tablas
+  `windows-6.1.x__linux-6.1.10` y `linux-6.1.7__linux-6.1.10`: Patchbay traduce solo los mods hechos
+  para Windows o para la 6.1.7. Comprobado offline (`loader/prepare-mod.sh`, 2026-12-21): los 13 mods
+  activos dan `PREPARE_OK` en la 6.1.10.
+- **Agent Bridge:** ya no hace falta `tools/agent_bridge_linux.py`; va la release de Windows de polarity
+  (0.1.0-dev.74) tal cual. La version Linux 6.1.7 anterior esta en `build/agent-bridge-linux/installed-linux-6.1.7`.
+- **La 6.1.7 se queda instalada** para las herramientas: `nitro-check.sh`, los `build.py` de los devices
+  y los de los mods compilan contra su `bitwig.jar`. Los `.bwdevice` hechos asi cargan en la 6.1.10
+  (polarity publica para la 6.1.10 los mismos de la 6.1.7) y los mods los traduce Patchbay.
 - Con mods solo se arranca **desde Patchbay**. Arrancado normal, Bitwig va sin mods.
-- Cuando Patchbay publique mapas para 6.1.10, se cambia la ruta y se puede borrar la 6.1.7.
-  **Ya estan** (release `maps` de shaboogen-dev/Patchbay, 2026-12-07, mapper 2.0.0-dev.15): el
-  `linux-6.1.10` coincide con el sha256 del `bitwig.jar` de `~/Bitwig-Studio-6.1.10` (comprobado el
-  2026-12-21). Pasar a la 6.1.10 obliga a recompilar devices, mods y Agent Bridge: decision de Javier.
+- Para volver a la 6.1.7: restaurar `bml.properties.6.1.7.bak`.
 
 ## Carpetas
 
@@ -94,15 +100,15 @@ SkSL para el panel y el compilador del propio `bitwig.jar` de la 6.1.7. Montado 
   (la exportacion offline se cuelga); `nitro-check.sh` ya lo detecta. Los errores de compilacion
   de Nitro salen en `~/.BitwigStudio/log/engine.log`, no en `BitwigStudio.log`.
 - **Agent Bridge (Polarity) en Linux:** su release es solo de Windows; `python tools/agent_bridge_linux.py`
-  lo recompila para la 6.1.7 de Linux y lo instala en Patchbay (rehacer tras cada actualizacion del
-  launcher). MCP de usuario `bitwig-agent-bridge`, endpoint en `~/.config/bml/mods/agent-bridge/endpoint.json`.
+  lo recompilaba para la 6.1.7 de Linux; desde el 2026-12-21, con Patchbay en la 6.1.10, va la release de
+  Windows tal cual (ver arriba). MCP de usuario `bitwig-agent-bridge`, endpoint en `~/.config/bml/mods/agent-bridge/endpoint.json`.
   Sirve para probar devices sin tocar Bitwig: parametros, pistas, clips, render offline y transporte.
   **No cerrar Bitwig con `kill`/SIGTERM para recargar devices:** lo toma como un cuelgue y al arrancar
   abre «Recuperar proyectos» y reabre cada proyecto en otra pestaña (2026-12-02: siete «New 1»).
   **Para reiniciar: `tools/restart-bitwig.sh`** (guardar antes los proyectos abiertos): sale con
   Ctrl+Q, relanza por Patchbay con el entorno del Bitwig que corre (o el de un fichero, si esta
-  cerrado) y espera al bridge. Solo toca la 6.1.7 (la elige por su ejecutable y su PID), aunque la de
-  diario este abierta a la vez. Probado el 2026-12-02: arranca
+  cerrado) y espera al bridge. Solo toca el Bitwig de `bml.properties` (lo elige por su ejecutable y su
+  PID), aunque haya otro abierto a la vez. Probado el 2026-12-02: arranca
   limpio con un «New 1» y sin pestañas de recuperacion. Javier autorizo usarlo ese dia.
 - **Panel y cadenas (probado en Bitwig, 2026-11-27):** secciones = `grid_panel_item` anidado con
   `border_style 1` y coordenadas relativas; `brightness 3` sale negro, `0` da fondo de device.
@@ -208,6 +214,9 @@ de Bitwig, flechas para mover de 1 en 1 (Shift: 5), tamano, estilo, color, anadi
 borrar y deshacer. Edita el `layout.json` del device, del que `document.py` construye el panel;
 "Guardar y construir" ademas corre `build.py`. Despues, reiniciar Bitwig desde Patchbay.
 Los estilos y colores validos estan en `document.py` (POPUP_HEADER, KNOB_MAIN...).
+Desde el 2026-12-21 lleva un **selector de devices** arriba: ofrece toda carpeta de `devices-src/` con
+`layout.json` y `document.py` (el device del comando abre primero) y avisa si hay cambios sin guardar
+al cambiar. El device va en la URL (`#atek-macro`), asi que recargar no lo pierde.
 
 Para el modulo de The Grid, usa `tools/panel-editor.sh devices-src/atek303-accent-env`.
 Su panel plano permite mover y ajustar knobs, conectores, grafica y flecha de modulacion.
